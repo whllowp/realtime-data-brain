@@ -530,6 +530,8 @@ PAYLOAD_WRITERS: Tuple[Tuple[str, str, str], ...] = (
     ("--backfill-walks (a dry run)", '{"backfilled": [], "would_backfill", "dry_run"}', "reports"),
     ("--payload-writers",
      '{"counts", "exceptions", "mechanisms", "rows", "why_empty"}', "reports"),
+    ("--payload-writers --check",
+     '{"counts", "ok", "problems"}', "reports"),
     ("--unrecorded", '{"rounds", "unattributed", "matters", "payable", "out_of_reach", "ceilings", "why_empty" (no rounds|all placed|none deciding), "gate"}',
      "reports"),
     ("--campaign", "the campaign report (drift, debt, queue, claims, offer)", "reports"),
@@ -569,6 +571,10 @@ PAYLOAD_NONE: Tuple[str, ...] = ()
 # Rows not listed here still describe their payload in prose; `format_payload_writers` says so on the page.
 # Round 194 (item 179): the page's own payload -- the shapes a script reads instead of matching prose.
 PAYLOAD_PAGE_KEYS: Tuple[str, ...] = ("counts", "exceptions", "mechanisms", "rows", "why_empty")
+
+# Round 195 (item 180): the check's verdict as data -- a CI that reads only the exit code cannot say what was
+# checked, and one that string-matches the sentence breaks when the sentence grows a word.
+PAYLOAD_CHECK_KEYS: Tuple[str, ...] = ("counts", "ok", "problems")
 
 
 PAYLOAD_KEYS: Dict[str, Tuple[str, ...]] = {
@@ -625,6 +631,7 @@ PAYLOAD_KEYS: Dict[str, Tuple[str, ...]] = {
                  "hypotheses", "latency_ms", "lineage", "model_id", "prompt_version", "rca_id",
                  "recommendation", "root_cause", "service", "summary"),
     "--payload-writers": PAYLOAD_PAGE_KEYS,
+    "--payload-writers --check": PAYLOAD_CHECK_KEYS,
     "dataset --summary-out": ("answers_total", "label_sources", "n_examples", "per_question", "per_scenario",
                               "state_words", "trainable_answers_total"),
 }
@@ -658,6 +665,13 @@ def _evaluate_keys() -> Iterable[str]:
     report = RcaReport(alert_id="alert-1", decision_id="decision-1", service="svc", summary="s",
                        root_cause="r")
     return set(report.to_dict()) | {"recommendation"}
+
+
+def _payload_check_keys() -> Iterable[str]:
+    """Round 195 (item 180): the check's payload is built, not read -- so a field added to it is a finding here.
+    It passes an empty problem list: the keys do not depend on the verdict, and running the check from inside its
+    own verifier is a recursion (boundary 453)."""
+    return set(payload_check_report(problems=[]))
 
 
 def _payload_writers_keys() -> Iterable[str]:
@@ -764,6 +778,7 @@ PAYLOAD_BUILDERS: Dict[str, Callable[..., Iterable[str]]] = {
     "evaluate": _evaluate_keys,
     "dataset --summary-out": _dataset_summary_keys,
     "--payload-writers": _payload_writers_keys,
+    "--payload-writers --check": _payload_check_keys,
     "--campaign": _campaign_keys,
 }
 
@@ -1263,6 +1278,25 @@ def payload_page_report() -> Dict[str, Any]:
         "mechanisms": payload_mechanisms_in_use(),
         "exceptions": dict(sorted(PAYLOAD_ENFORCE_ELSEWHERE.items())),
     }
+
+
+def payload_check_sentence(counts: Optional[Mapping[str, int]] = None) -> str:
+    """Round 195: the `--check` summary, built from the same counts the payload carries, so a test can rebuild it."""
+    counts = dict(payload_page_counts() if counts is None else counts)
+    return ("the page and the source agree: %d writer(s), %d file-level form(s), %d named gap(s), "
+            "%d why_empty value(s), %d verified shape(s), %d source file(s), %d mechanism(s)"
+            % (counts["writers"], counts["file_forms"], counts["named_gaps"], counts["why_empty_values"],
+               counts["verified_shapes"], counts["source_files"], counts["mechanisms"]))
+
+
+def payload_check_report(problems: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Round 195 (item 180): the verdict `--check` printed, as data. `ok` is what the exit code says.
+
+    `problems` is a parameter because this report's own verifier is one of the members the check iterates: a
+    verifier that runs the check it belongs to recurses until the process dies (boundary 453).
+    """
+    found = payload_writer_problems() if problems is None else list(problems)
+    return {"ok": not found, "problems": list(found), "counts": payload_page_counts()}
 
 
 def format_payload_writers() -> str:
@@ -3606,19 +3640,18 @@ def cmd_evolve(args: argparse.Namespace, settings: Settings) -> int:
         # reader looks for it, not only where the suite runs (boundary 392). Round 165 makes that page checkable by
         # the command itself, so CI can read the claim without running the suite (boundary 396).
         if getattr(args, "check", False):
-            problems = payload_writer_problems()
+            report = payload_check_report()
+            if getattr(args, "json_out", None) and not _write_payload(
+                    args.json_out, report, recorded=False, keys=PAYLOAD_KEYS["--payload-writers --check"]):
+                return 2
+            problems = list(report["problems"])
             if problems:
                 for problem in problems:
                     _print("inconsistent      %s" % problem)
                 _print("checked           %d problem(s): the page does not describe this source (boundary 392)"
                        % len(problems))
                 return 2
-            _print("checked           the page and the source agree: %d writer(s), %d file-level form(s), "
-                   "%d named gap(s), %d why_empty value(s), %d verified shape(s), %d source file(s), "
-                   "%d mechanism(s)"
-                   % (len(PAYLOAD_WRITERS), len(PAYLOAD_BATCH_FORMS), len(PAYLOAD_NONE),
-                      len(WHY_EMPTY_REASONS), len(PAYLOAD_BUILDERS), len(PAYLOAD_SOURCE_FILES),
-                      len(PAYLOAD_MECHANISMS)))
+            _print("checked           %s" % payload_check_sentence(report["counts"]))
             return 0
         _print(format_payload_writers())
         if getattr(args, "json_out", None) and not _write_payload(

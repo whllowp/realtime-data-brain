@@ -17,7 +17,7 @@ SOURCE = Path(cli.__file__).read_bytes().decode("utf-8")
 
 # Every place a command hands a payload to the caller. Adding a command with `--json-out` means adding a call here,
 # so bump it in the same change -- the point of the constant is that forgetting is a test failure, not a review note.
-EXPECTED_PAYLOAD_WRITERS = 25
+EXPECTED_PAYLOAD_WRITERS = 26
 
 
 def test_no_command_writes_a_payload_by_hand():
@@ -90,7 +90,7 @@ def test_every_row_says_whether_the_command_records_something():
     """`recorded=` decides which of the two failure sentences is true (boundaries 390/393)."""
     kinds = {kind for _command, _payload, kind in cli.PAYLOAD_WRITERS}
     assert kinds == {"records", "reports", "records, unless --dry-run"}
-    assert sum(1 for _c, _p, kind in cli.PAYLOAD_WRITERS if kind == "reports") == 9
+    assert sum(1 for _c, _p, kind in cli.PAYLOAD_WRITERS if kind == "reports") == 10
 
 
 def test_the_page_says_what_the_writer_says_when_it_cannot_write():

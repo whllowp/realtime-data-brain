@@ -29,7 +29,7 @@ def test_the_page_states_the_three_kinds_with_counts(capsys):
     assert "%d write: %d of the %d declared shape(s)" % (
         len([name for name in cli.PAYLOAD_KEYS if cli.payload_mark(name) == "write"]), wrote,
         len(cli.PAYLOAD_KEYS)) in printed
-    assert "25 of the 25 declared shape(s) hand their declaration to the writer" in printed
+    assert ("%d of the %d declared shape(s) hand their declaration to the writer" % ((cli.payload_page_counts()["declared"],) * 2)) in printed
     assert "evaluate" in printed and "(built)" in printed
 
 

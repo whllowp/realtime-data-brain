@@ -10521,6 +10521,59 @@ page back to normal: True
 只有文本形式，CI 要判断"检查有没有通过、检查了什么"仍得解析这句话。下一轮让 `--check` 也交 payload
 （`problems` 列表、`counts`、`ok`），并让一个测试从 payload 逐字重建那句收尾。
 
+### 3.199 检查的判决也要能被读：`--check` 交出的 `ok` 与那句收尾
+
+第 194 轮让**页面**把数交给脚本（`--payload-writers --json-out`），但 `--check` 自己的结论仍然只有一句话和一个
+退出码：CI 读到 exit 2 时，不知道是"清单与源码不一致"，还是"清单自己读不出来"；而凡是把句子当接口去
+`in` 匹配的地方，句子一旦长出一个词（第 194 轮它就从 `24` 变成 `26`）就会断。
+
+所以 `--check --json-out P` 现在写：
+
+```json
+{"ok": true, "problems": [], "counts": {"writers": 26, "declared": 26, "file_forms": 4, "named_gaps": 0,
+ "why_empty_values": 3, "verified_shapes": 6, "source_files": 2, "mechanisms": 3, "exceptions": 6,
+ "built": 5, "read": 1, "write": 20}}
+```
+
+`ok` 就是退出码（`False` ⇔ exit 2），`problems` 就是页面上那些 `inconsistent` 行，`counts` 是第 194 轮那个
+`payload_page_counts()`——**同一份数**（边界 452 的延伸）。收尾那句由 `payload_check_sentence(counts)` 从
+`counts` 拼出，页面打印的也是它：
+
+```
+checked           the page and the source agree: 26 writer(s), 4 file-level form(s), 0 named gap(s),
+                  3 why_empty value(s), 6 verified shape(s), 2 source file(s), 3 mechanism(s)
+```
+
+于是测试可以**逐字重建**：`" ".join(cli.payload_check_sentence(payload["counts"]).split())` 必须正好是页面
+最后那一行——数字在页面上长一个、在 payload 里没长，测试当场失败。这是边界 388（payload 要能重建页面的
+句子）第一次用在 `--check` 上。
+
+**递归：这一行是清单自己的第 26 行，而它的验证器属于被检查的那张表。** 加这一行时 `--payload-writers --check`
+第一次跑就挂了——整套测试 10 分钟没跑完，被移到后台才看清：`_payload_check_keys()` 调
+`payload_check_report()`，后者调 `payload_writer_problems()`，后者遍历 `PAYLOAD_BUILDERS` 里**每一个**验证器，
+其中就有 `_payload_check_keys()`。**一个验证器运行它自己所属的那次检查，会一直递归到进程死掉**（边界 453）。
+
+修法是给 `payload_check_report(problems=None)` 一个参数，并让验证器传空列表：
+
+```python
+def _payload_check_keys() -> Iterable[str]:
+    # 键不取决于判决；在自己的验证器里跑这次检查是递归（边界 453）。
+    return set(payload_check_report(problems=[]))
+```
+
+**为什么是参数，不是"检查期间禁用自己"。** 一个 `_in_check` 全局开关会让"验证器"和"检查"互相知道对方；
+参数只说明一件本来就成立的事：这份报告的**形状**与它此刻**发现**什么无关。
+
+**`problems` 必须原样进 payload。** 第 192 轮起每条 problem 都带着文件名与行号（`the declaration of --audit
+is handed to the writer on line 4645 …`）。CI 若只能 `startswith` 猜，就得再抄一遍措辞——那是第 194 轮刚在
+页面上修掉的病。
+
+**边界 453**：一个验证器不能运行它自己所属的那次检查；成员表里的每一行都在被迭代，验证器若要报告"自己这次
+检查的形状"，只能从一个不触发检查的入口进。
+
+**边界 454**：判决与判决的文本必须同源——`ok`、退出码、收尾句三者都从 `counts` 与 `problems` 生成，否则
+"页面说 OK、退出码是 2"只会在有人同时看两处时被发现。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11240,5 +11293,8 @@ missing for the next level
      `payload_page_counts()`，页面、payload、`--check` 读同一份数；这一页成了清单自己的第 25 行、第 5 个
      "被构造验证"的形状；7 个硬编码 24/4 的测试改指 `payload_page_counts()`；边界 452）
 
-180. `--check` 的收尾行（`25 writer(s), 4 file-level form(s), …, 3 mechanism(s)`）仍只有文本：让 `--check` 也交
-     payload（`problems` 列表、`counts`、`ok`），并让一个测试从 payload 逐字重建那句收尾。
+180. `--check` 交付 payload（`ok`、`problems`、`counts`），`ok` 就是退出码，收尾句由 `payload_check_sentence()`
+     从同一份 `counts` 拼出，测试逐字重建（§3.199；边界 453——验证器不能运行自己所属的检查、454——判决与判决
+     的文本同源）。
+181. `--check` 的 `ok` 已进 payload，但 `--payload-writers` 页面的收尾（"every row is declared above …"）
+     仍是硬编码句子：让它也由 `payload_page_counts()` 生成，并让 `--check` 报告"页面收尾与计数是否一致"。

@@ -31,7 +31,7 @@ def test_every_writer_row_has_a_declared_shape():
     rows = {name for name, _payload, _kind in cli.PAYLOAD_WRITERS}
 
     assert rows == set(cli.PAYLOAD_KEYS), sorted(rows ^ set(cli.PAYLOAD_KEYS))
-    assert len(cli.PAYLOAD_KEYS) == len(cli.PAYLOAD_WRITERS) == cli.payload_page_counts()["writers"] == 25
+    assert len(cli.PAYLOAD_KEYS) == len(cli.PAYLOAD_WRITERS) == cli.payload_page_counts()["writers"] == 26
 
 
 def test_the_sensitivity_payload_is_exactly_its_declaration(tmp_path, monkeypatch):
