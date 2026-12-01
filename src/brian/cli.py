@@ -1192,6 +1192,10 @@ def format_payload_writers() -> str:
                      % len(PAYLOAD_SOURCE_FILES))
         for chunk in _wrap_items(["src/brian/" + name for name in PAYLOAD_SOURCE_FILES]):
             lines.append("  " + chunk)
+        calls_by_file = payload_source_calls()
+        lines.append("write sites: %s -- the table above counts the first file's, and a write site in any other one"
+                     % ", ".join("%d in %s" % (count, label) for label, count in calls_by_file))
+        lines.append("is a finding, so a second file cannot start writing payloads unnoticed (boundary 447).")
         lines.append("`--check` confirms each one is readable and that every `_read_source` call names a listed")
         lines.append("file, so a source that stops being readable is a finding here instead of a traceback about")
         lines.append("a payload shape (boundary 431). It cannot see a source disappearing before this module")
@@ -1248,6 +1252,33 @@ def format_payload_writers() -> str:
     lines.append("A command that starts or stops writing a payload fails tests/test_payload_inventory.py until this")
     lines.append("table and its count move together (boundary 392).")
     return "\n".join(lines)
+
+
+def payload_source_calls() -> List[Tuple[str, int]]:
+    """Round 191 (item 176): how many write sites each parsed source holds.
+
+    The table above describes `cli.py`'s write sites. That was an assumption for 24 rounds: `PAYLOAD_SOURCE_FILES`
+    names two files, `payload_writer_calls` counts one, and nothing said so. A write site in the other file would be
+    neither a row nor a finding -- the table would simply not be about it (boundary 447).
+    """
+    counts: List[Tuple[str, int]] = []
+    for name in PAYLOAD_SOURCE_FILES:
+        try:
+            counts.append(("src/brian/" + name, len(payload_writer_calls(_read_source(name)))))
+        except OSError:
+            counts.append(("src/brian/" + name, 0))
+    return counts
+
+
+def payload_source_call_problems() -> List[str]:
+    """Round 191 (item 176): a write site outside `cli.py` is a write site the table does not describe."""
+    problems: List[str] = []
+    for label, count in payload_source_calls():
+        if count and not label.endswith("/cli.py"):
+            problems.append("the source %s hands a payload to the writer %d time(s) and no row of the table "
+                            "describes it: the table counts one file's write sites (boundary 447)"
+                            % (label, count))
+    return problems
 
 
 def payload_writer_calls(text: str) -> List[str]:
@@ -1371,6 +1402,7 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     problems.extend(payload_attribution_problems(text))
     # Round 189 (item 174): a head the reader does not know is a hole in every chain it holds, so the reader's
     # vocabulary is compared with the compound statements this source actually uses (boundary 443).
+    problems.extend(payload_source_call_problems())
     try:
         problems.extend(payload_header_problems(text))
         # Round 190 (item 175): the other parsed sources are checked too. `campaign.py` decides the campaign payload's

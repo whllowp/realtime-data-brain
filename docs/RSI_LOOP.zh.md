@@ -10266,6 +10266,45 @@ with 夹在中间    改动前 chain: ['args.audit']        改动后 chain: ['w
 **边界 446**：条数与份额是两个断言——"6 条"回答有多少，"6/24"回答还剩多少空间；只印前者，例外表可以和
 它应当约束的东西一起长大而没有任何一行数字变化。
 
+### 3.196 交出点属于哪份文件，也要写下来
+
+第 187 轮给每个交出点补了出处（外包围的分支），第 190 轮把复合头词表对账扩到每个被解析的源文件。
+但**交出点本身**仍然只有一个来源：`payload_writer_calls(text)` 数的是调用者交进来的那份文本，也就是
+`cli.py`。
+
+于是那张 24 行的表隐含了一个从未写下来、也从未被检查的前提：**「写出点只在 `cli.py` 里」**。`campaign.py`
+如果哪天出现一个 `_write_payload(`，它既不是表里的一行（表按命令列行），也不会被任何检查点名——表只是
+不再描述它，而不是报告它。
+
+## 把它变成一行可读的事实
+
+```
+write sites: 24 in src/brian/cli.py, 0 in src/brian/campaign.py -- the table above counts the first file's, and a write site in any other one
+is a finding, so a second file cannot start writing payloads unnoticed (boundary 447).
+```
+
+`payload_source_calls()` 逐文件数（`PAYLOAD_SOURCE_FILES` 的全集，一个不少——用集合比对，不是"我记得有两个"）；
+`payload_source_call_problems()` 对"非 `cli.py` 且计数非零"报出：
+
+```
+the source src/brian/campaign.py hands a payload to the writer 1 time(s) and no row of the table describes it:
+the table counts one file's write sites (boundary 447)
+```
+
+证明这条检查真的会响：给 `campaign.py` 的文本拼上一条 `_write_payload(...)` 调用（`_read_source` 打桩，不碰磁盘），
+检查报出这条；拼两条则说 `2 time(s)`；打桩让 `campaign.py` 读不出来，计数按 0 处理且不抛异常。
+
+## 为什么"0"必须写出来
+
+`0 in src/brian/campaign.py` 和"没提这个文件"读起来一样，但它们是两件事：前者是一个**被检查过的零**
+（检查今天看过、确认是 0），后者是"没人看"。这正是第 171/410 号边界在计数上的形式——「没有费用」「没有检查」
+「没有这一栏」是三件不同的事。把 0 写进页面，第二个文件将来开始写 payload 时，变化就会出现在一行本来写着 0 的
+地方，而不是出现在"本来就没人提"的地方。
+
+**边界 447**：一个表隐含的前提（"这些行覆盖了全部写出点"）如果不写下来也不检查，它就不是前提，是假设；任何
+第一个越出它的写入都会静默地落在描述之外。
+**边界 448**：一个被检查过的 0 要写出来——它与"没有提"看起来一样，但一个是"看过并且没有"，另一个是"没人看"。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -10969,8 +11008,12 @@ missing for the next level
      （`campaign.py` 的 `for`/`if`/`try` 现在也被看着）；例外表从"6 条"改成"6 of the 24 declared shape(s)"，
      并写明"再加进来就是一行"；边界 445/446）
 
-176. 交出点的归因仍然只读 `cli.py`：`payload_attribution_problems(text)` 收的是调用者交进来的那份源码，而
-     `campaign.py` 里如果哪天出现一个 `_write_payload(`，它既不在 `payload_writer_calls` 的计数里（那张表只
-     数一份文件），也不会被归因。先让"哪一份文件里有写出点"变成一张可检查的清单（今天 `campaign.py` 是 0，
-     把 0 也写下来），再让归因按文件逐份跑，最后让页面说出每份文件有几处交出点。
+176. ~~让"写出点在哪份文件里"成为被检查的一行~~（第 191 轮：`payload_source_calls()` 逐文件数、`payload_source_call_problems()`
+     对"非 cli.py 且非零"报出、页面写 `24 in cli.py, 0 in campaign.py`；被检查过的 0 与"没提"是两件事；
+     边界 447/448）
+
+177. 例外表（`PAYLOAD_ENFORCE_ELSEWHERE`）的六条理由仍是自由文本：没有东西检查"这条理由里的机制真的存在"——
+     `both branches call _write_unrecorded_payload` 可以是假的，`a subcommand is dispatched by the parser` 也可以
+     是对的但过时。把理由从散文变成一条可验证的引用（形态 + 它指向的名字），并让 `--check` 确认那个名字在源码里
+     还成立；页面按"机制"分组，而不是按命令逐条罗列。
 
