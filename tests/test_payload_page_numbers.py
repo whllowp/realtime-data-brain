@@ -67,7 +67,9 @@ def test_the_real_page_passes_and_the_check_wires_it_in():
 def test_every_claim_names_a_count_that_exists():
     counts = cli.payload_page_counts()
 
-    for label, _pattern, keys in cli.PAYLOAD_PAGE_CLAIMS:
+    # Round 198 (item 183): a claim row is (label, sentence key, pattern, count keys) -- the sentence key is what
+    # makes the two tables each other's inverse.
+    for label, _sentence_key, _pattern, keys in cli.PAYLOAD_PAGE_CLAIMS:
         assert keys, label
         for key in keys:
             assert key in counts, (label, key)

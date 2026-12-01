@@ -10714,6 +10714,59 @@ PAYLOAD_PAGE_CLAIMS and --check reads the sentences that produce them`。
 **边界 457**：一个检查如果只有另一条命令能触发，读者手上的那页就仍是未验证的；能让它免费附在渲染处，就必须附上
 ——但"免费"是相对渲染说的，别把它塞进每条路径都走的那一层（边界 456）。
 
+### 3.202 一张表要能被另一张表检查：claim 与句子互为逆
+
+第 196 轮为页面上的每个数字写了 claim（「这句里的第几个数等于 counts 的哪个键」），第 197 轮让它在渲染页面时
+跑起来。这一轮发现：**claim 表和句子表是两张各自维护的表，而检查只从一个方向读**。
+
+从页面这一侧看，`--check` 只会说「某句不再印出它的数字了」——它不知道有哪些句子**应该**存在。于是第 196 轮
+写下的 `undeclared` 句子（"the N row(s) not declared here describe their payload in prose"）从诞生起就没有
+claim 读它：页面照印，检查照过。**最后加的那句话，正好是没人管的那句话。**
+
+改法：claim 行从 `(label, pattern, keys)` 变成 `(label, sentence_key, pattern, keys)`，两个表因此可以互相检查：
+
+```
+for label, sentence_key, pattern, keys in PAYLOAD_PAGE_CLAIMS:
+    if sentence_key not in PAYLOAD_PAGE_SENTENCE_KEYS:
+        -> the claim for %s reads the sentence %r and payload_page_sentences() has no such sentence (boundary 458)
+for sentence_key in PAYLOAD_PAGE_SENTENCE_KEYS:
+    if not claimed.get(sentence_key):
+        -> the sentence %r carries a number and no claim reads it, so --check cannot see it go wrong (boundary 458)
+```
+
+并补上那条缺失的 claim；同时把 `writers - declared` 提成 counts 里的一个键 `"undeclared"`——claim 是「印出来的
+数字 ↔ counts 的键」的映射，而在句子内部现算一个差值的数字，是任何 claim 都读不到的数。
+
+真跑（`var/prove_198.py`）：
+
+```
+clean: []
+claims: 9 sentences: 9 claimed keys: ['declared', 'exceptions', 'hand_overs', 'header', 'marks',
+  'mechanisms', 'source_files', 'undeclared', 'verified']
+inverse: True
+dropped claim -> ["the sentence 'undeclared' carries a number and no claim reads it, … (boundary 458)"]
+ghost sentence -> ["the claim for the ghost reads the sentence 'nowhere' and payload_page_sentences() has no such sentence …"]
+broken pattern -> ['the claim for the header no longer matches the sentence it reads, so its number is unchecked …']
+wrong count key -> ["the claim for the mechanisms reads the count 'ghost_count' and payload_page_counts() has no such count"]
+undeclared counts: 2 problems: []
+```
+
+**为什么不在 `--check` 里比对数字。** 这个检查读的是 `payload_page_sentences(counts)`——句子就是由同一份 counts
+生成的，两者必然相等，比较它是自证（第 174 轮的 418 号边界）。于是它只做两件真事：验互为逆、验 claim 的
+正则仍然匹配它命名的那句（正则和句子是两个独立字面量，句子改了措辞，正则就会安静地匹配不上）。**印出来的数字
+与 counts 的比对仍在渲染处做**（第 197 轮），那里页面来自 `format_payload_writers()`，不是这份 dict。
+
+**空句子的坑。** 加了 `undeclared` claim 之后，`--payload-writers` 直接以 2 退出：`undeclared == 0` 时页面
+不印那句，`payload_page_claim_problems()` 便报「页面不再印出 undeclared 的数字」。一个只在有内容时才印的句子，
+在没内容时缺席是**合法**的——检查得知道「没有这句」和「这句不在了」的区别，否则它会对一个正确的页面连续报错
+（第一次跑整套时 17 个页面测试因此变红）。所以两处都先看 `payload_page_sentences(counts)` 里有没有这句，没有就
+跳过比对；claim 本身仍然是必须的，而一份带一行未声明的 counts 夹具会把匹配这一次走到。
+
+**边界 458**：一项声称覆盖整页的检查，若只从页面一侧读，就会向较短的那一侧漂移——最后加的那句话是没人读的那句；
+两张必须对应起来的表，只有验过互为逆才算对应。
+**边界 459**：只在有内容时才印的句子，缺席是合法的，检查必须区分「没有这句」和「这句不在了」；否则正确的页面会
+被反复判错，而「检查在报错」和「检查错了」在输出上长得一样。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11450,6 +11503,13 @@ missing for the next level
      未验证的）。
      是同一次动作。
 
-183. `payload_page_claim_problems()` 现在两条路都在用（渲染处与测试），但 `PAYLOAD_PAGE_CLAIMS` 与
-     `PAYLOAD_PAGE_SENTENCE_KEYS` 是两张各自维护的表：让 `--check` 验证它们互为逆（每个句子键都至少被一条
+183. 让 `--check` 验证 `PAYLOAD_PAGE_CLAIMS` 与 `PAYLOAD_PAGE_SENTENCE_KEYS` 互为逆。
+     已完成：claim 行带上它读的句子键，`payload_page_claim_table_problems()` 两个方向都比（没 claim 的句子、
+     不存在的句子、匹配不上句子的 claim、counts 里没有的键），并补上 `undeclared` 那句从诞生起就没有的 claim；
+     `writers - declared` 提成 `counts["undeclared"]`，因为句子内部现算的差值没有 claim 能读（§3.202；边界 458、
+     459——只在有内容时才印的句子，缺席是合法的）。
      claim 读、每条 claim 的键都在句子键里），否则新加一句带数字的句子时，检查会安静地少管一句。
+
+184. `payload_page_claim_table_problems()` 现在两向都查，但 `--check` 的总结句里没有说它读了几条 claim：
+     让总结句带上 claim 数，并让页面说 `N 句带数字的句子，N 条 claim 在读`——claim 表缩短时，读者要能在页面上
+     看见，而不是只从检查「仍然通过」里推断。

@@ -1256,6 +1256,10 @@ def payload_page_counts() -> Dict[str, int]:
     return {
         "writers": len(PAYLOAD_WRITERS),
         "declared": len(PAYLOAD_KEYS),
+        # Round 198 (item 183): the undeclared sentence prints a difference, so the difference is
+        # a count here -- a claim maps a printed number to a count, and a difference computed inside
+        # the sentence is a number no claim can compare.
+        "undeclared": len(PAYLOAD_WRITERS) - len(PAYLOAD_KEYS),
         "file_forms": len(PAYLOAD_BATCH_FORMS),
         "named_gaps": len(PAYLOAD_NONE),
         "why_empty_values": len(WHY_EMPTY_REASONS),
@@ -1291,15 +1295,21 @@ def payload_page_report() -> Dict[str, Any]:
 
 # Round 196 (item 181): every number on the page is a claim about a count. The page is generated from the counts,
 # so these patterns are how a *hardcoded* number is caught: one written by hand disagrees the first time a table grows.
-PAYLOAD_PAGE_CLAIMS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
-    ("the header", r"brian payload writers: (\d+) command\(s\)", ("writers",)),
-    ("the declared rows", r"A payload's keys are declared for (\d+) row\(s\)", ("declared",)),
-    ("the verified shapes", r"`--check` also verifies (\d+) of them", ("verified_shapes",)),
-    ("the parsed sources", r"are parsed from (\d+) source file\(s\)", ("source_files",)),
-    ("the split", r"the split is (\d+) built, (\d+) read,\s+(\d+) write", ("built", "read", "write")),
-    ("the hand-overs", r"(\d+) of the (\d+) declared shape\(s\) hand their declaration", ("enforced", "declared")),
-    ("the exceptions", r"(\d+) of the (\d+) declared shape\(s\) are written where", ("exceptions", "declared")),
-    ("the mechanisms", r"(\d+) of the (\d+) mechanism\(s\) here", ("mechanisms", "mechanisms")),
+# Round 198 (item 183): a claim names the sentence it reads, so the two tables can be checked against each other in
+# both directions. Read from one side only they drift toward the shorter one, and the sentence added last is the one
+# nothing reads (boundary 458).
+PAYLOAD_PAGE_CLAIMS: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
+    ("the header", "header", r"brian payload writers: (\d+) command\(s\)", ("writers",)),
+    ("the declared rows", "declared", r"A payload's keys are declared for (\d+) row\(s\)", ("declared",)),
+    ("the undeclared rows", "undeclared", r"the (\d+) row\(s\) not declared here", ("undeclared",)),
+    ("the verified shapes", "verified", r"`--check` also verifies (\d+) of them", ("verified_shapes",)),
+    ("the parsed sources", "source_files", r"are parsed from (\d+) source file\(s\)", ("source_files",)),
+    ("the split", "marks", r"the split is (\d+) built, (\d+) read,", ("built", "read")),
+    ("the hand-overs", "hand_overs", r"(\d+) write: (\d+) of the (\d+) declared shape\(s\) hand",
+     ("write", "enforced", "declared")),
+    ("the exceptions", "exceptions", r"(\d+) of the (\d+) declared shape\(s\) are written where",
+     ("exceptions", "declared")),
+    ("the mechanisms", "mechanisms", r"(\d+) of the (\d+) mechanism\(s\) here", ("mechanisms", "mechanisms")),
 )
 
 
@@ -1313,8 +1323,14 @@ def payload_page_claim_problems(page: Optional[str] = None,
     """
     page = format_payload_writers() if page is None else page
     counts = payload_page_counts() if counts is None else counts
+    # Round 198 (item 183): a sentence prints only when it has something to count (the undeclared rows at zero print
+    # nothing), so a claim whose sentence is absent has no digits to compare -- the table check still requires the
+    # claim, and a counts dict with one undeclared row exercises the match.
+    sentences = payload_page_sentences(counts)
     problems: List[str] = []
-    for label, pattern, keys in PAYLOAD_PAGE_CLAIMS:
+    for label, sentence_key, pattern, keys in PAYLOAD_PAGE_CLAIMS:
+        if sentences.get(sentence_key) is None:
+            continue
         match = re.search(pattern, page)
         if match is None:
             problems.append("the page no longer prints %s, so its number is unchecked (boundary 455)" % label)
@@ -1324,6 +1340,50 @@ def payload_page_claim_problems(page: Optional[str] = None,
             if printed != counts[key]:
                 problems.append("the page prints %s as %d and the counts say %d"
                                 % (label, printed, counts[key]))
+    return problems
+
+
+def payload_page_claim_table_problems(counts: Optional[Mapping[str, int]] = None) -> List[str]:
+    """Round 198 (item 183): the claim table and the sentence list must be each other's inverse.
+
+    A claim names the sentence it reads; the sentences name the numbers the page prints. Checked from one side only,
+    the pair drifts toward the shorter one: a new count-bearing sentence with no claim is invisible to the check that
+    claims to cover the page, and a claim for a sentence that no longer exists checks nothing (boundary 458). This
+    reads the sentences, not the page, so `--check` pays no page render (boundary 456); the rendered digits are
+    compared where a page is actually printed.
+    """
+    counts = payload_page_counts() if counts is None else counts
+    sentences = payload_page_sentences(counts)
+    problems: List[str] = []
+    claimed: Dict[str, int] = {}
+    for label, sentence_key, pattern, keys in PAYLOAD_PAGE_CLAIMS:
+        if sentence_key not in PAYLOAD_PAGE_SENTENCE_KEYS:
+            problems.append("the claim for %s reads the sentence %r and payload_page_sentences() has no such sentence "
+                            "(boundary 458)" % (label, sentence_key))
+            continue
+        claimed[sentence_key] = claimed.get(sentence_key, 0) + 1
+        for key in keys:
+            if key not in counts:
+                problems.append("the claim for %s reads the count %r and payload_page_counts() has no such count"
+                                % (label, key))
+        sentence = sentences.get(sentence_key)
+        if sentence is None:
+            # A sentence that prints only when it has work (the undeclared rows at zero) cannot be matched here; its
+            # claim is still required, and a counts dict with one undeclared row exercises the match.
+            continue
+        match = re.search(pattern, sentence)
+        if match is None:
+            problems.append("the claim for %s no longer matches the sentence it reads, so its number is unchecked "
+                            "(boundary 455)" % label)
+            continue
+        for group, key in zip(match.groups(), keys):
+            if key in counts and int(group) != counts[key]:
+                problems.append("the sentence %r prints %s as %s and the counts say %d"
+                                % (sentence_key, label, group, counts[key]))
+    for sentence_key in PAYLOAD_PAGE_SENTENCE_KEYS:
+        if not claimed.get(sentence_key):
+            problems.append("the sentence %r carries a number and no claim reads it, so --check cannot see it go "
+                            "wrong (boundary 458)" % sentence_key)
     return problems
 
 
@@ -1377,7 +1437,9 @@ def payload_page_sentences(counts: Optional[Mapping[str, int]] = None) -> Dict[s
     """
     counts = payload_page_counts() if counts is None else counts
     words = ", ".join("(%s)" % word for word in PAYLOAD_MARKS)
-    undeclared = counts["writers"] - counts["declared"]
+    # Round 198 (item 183): the difference is a count (`payload_page_counts()["undeclared"]`), so the sentence and
+    # the claim read the same number instead of computing it twice and drifting apart when the two tables move.
+    undeclared = counts["undeclared"]
     sentences = {
         "header": "brian payload writers: %d command(s), one writer" % counts["writers"],
         "declared": ("A payload's keys are declared for %d row(s), and each is checked where the payload is built:"
@@ -1693,6 +1755,9 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # Round 196 (item 181): the page's count-bearing sentences must come from one place. The digits themselves are
     # compared where a page is rendered (`payload_page_claim_problems`), because rendering costs 300 ms per call.
     problems.extend(payload_page_sentence_problems(text))
+    # Round 198 (item 183): and the claim table covers every sentence that prints a number, read
+    # from both directions, because one direction leaves the newest sentence unguarded (boundary 458).
+    problems.extend(payload_page_claim_table_problems())
     # Round 189 (item 174): a head the reader does not know is a hole in every chain it holds, so the reader's
     # vocabulary is compared with the compound statements this source actually uses (boundary 443).
     problems.extend(payload_source_call_problems())
