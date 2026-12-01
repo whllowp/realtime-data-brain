@@ -3755,11 +3755,24 @@ def cmd_evolve(args: argparse.Namespace, settings: Settings) -> int:
                 return 2
             _print("checked           %s" % payload_check_sentence(report["counts"]))
             return 0
-        _print(format_payload_writers())
+        # Round 197 (item 182): the page is rendered here anyway, so its digits are compared with the counts they
+        # claim in the same breath -- printing this page and checking it are one action, not two commands a reader
+        # has to know about (boundaries 400/455).
+        page = format_payload_writers()
+        _print(page)
         if getattr(args, "json_out", None) and not _write_payload(
                 args.json_out, payload_page_report(), recorded=False,
                 keys=PAYLOAD_KEYS["--payload-writers"]):
             return 2
+        page_problems = payload_page_claim_problems(page)
+        if page_problems:
+            for problem in page_problems:
+                _print("inconsistent      %s" % problem)
+            _print("checked           %d number(s) above do not match the counts they claim (boundary 455)"
+                   % len(page_problems))
+            return 2
+        _print("numbers           every number above is the count it claims; the claims are PAYLOAD_PAGE_CLAIMS"
+               " and --check reads the sentences that produce them (boundary 455)")
         return 0
 
     if args.history:

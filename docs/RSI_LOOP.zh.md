@@ -10657,6 +10657,63 @@ gate_report = {"asked": bool(args.strict), "page_checked": bool(args.strict), "p
 "检查这个数字"也只能检查到这一层：数字与计数一致，说明它不是手写的；句子是否还印着，要单独查。
 **边界 456**：一个检查如果被每条路径都付款，它就让循环比自己要防的错误更慢——只在要判决时读，并在没读时说出来。
 
+### 3.201 打印这一页就是检查这一页
+
+第 196 轮把页面的数字改成由计数生成，并写下 `payload_page_claim_problems()` 逐条比对——但那个函数当时**只有测试
+和证明脚本在调**。README 里那位读者打开 `brian evolve --payload-writers` 时，看到的仍然是一页没人验证过的数字：
+检查存在，但要走另一条命令。
+
+这一轮把它接到渲染处。`--payload-writers` 分支现在是：
+
+```python
+page = format_payload_writers()
+_print(page)
+if args.json_out and not _write_payload(args.json_out, payload_page_report(), recorded=False,
+                                       keys=PAYLOAD_KEYS["--payload-writers"]):
+    return 2
+page_problems = payload_page_claim_problems(page)
+if page_problems:
+    for problem in page_problems:
+        _print("inconsistent      %s" % problem)
+    _print("checked           %d number(s) above do not match the counts they claim (boundary 455)"
+           % len(page_problems))
+    return 2
+_print("numbers           every number above is the count it claims; the claims are PAYLOAD_PAGE_CLAIMS"
+       " and --check reads the sentences that produce them (boundary 455)")
+return 0
+```
+
+三件事按这个顺序，各有理由：
+
+1. **先打印页面，再判断对错。** 读者要看到那句话本身，而不是"有一处不一致"的通知——诊断要贴着它诊断的东西
+   （边界 409 的延伸）。
+2. **先写 payload，再判断。** payload 若写不出去，`return 2` 的是导出问题（第 162 轮的句子：`nothing was
+   recorded: this command only reports, so only its export is missing`），这时还没数数字，不该把"数字不一致"
+   混进同一个退出码里。有测试钉住这一点：`--json-out <目录>` → 退出 2，且页面上**没有** `numbers …` 那行。
+3. **数字对得上也要说一句。** "检查过了"与"没检查"在页面上必须能区分（边界 410/448：一个被检查过的零要印出来）。
+
+真跑一次，把页头数字手改五个再交给同一个分支：
+
+```
+clean: []
+header -> ['the page prints the header as 25 and the counts say 26']
+split -> ['the page prints the split as 6 and the counts say 5']
+```
+
+于是"打印"和"检查"是同一次动作：`numbers every number above is the count it claims; the claims are
+PAYLOAD_PAGE_CLAIMS and --check reads the sentences that produce them`。
+
+**这是第 182 项最初写的那句话的一半，另一半要留着。** `--check` 仍然读源码（`payload_page_sentence_problems`），
+因为它回答的是另一个问题：**句子还在不在**。`--payload-writers` 只回答"印出来的数字对不对"。两个问题不能合并
+——合并就意味着每次 `evolve` 都要渲染一整页（第 196 轮为此付过 116 s → 225 s 的学费，边界 456）。
+
+**一个测试写法上的老坑，这次又踩了**：第一版断言 `"inconsistent" not in out`——失败，因为 `inconsistent` 还是
+`--audit` payload 的一个**键名**，就印在页面的键表里。否定断言要否认那件事，不是那个词（同第 175 轮）：改成
+`"inconsistent the page prints" not in out`。
+
+**边界 457**：一个检查如果只有另一条命令能触发，读者手上的那页就仍是未验证的；能让它免费附在渲染处，就必须附上
+——但"免费"是相对渲染说的，别把它塞进每条路径都走的那一层（边界 456）。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11386,6 +11443,13 @@ missing for the next level
      同一处取"，`--check` 只在 `--strict` 下读页面（`gate.page_checked` 说明读没读），整套测试 225 s → 88 s
      （§3.200；边界 455——数字是断言、必须由计数生成，456——每条路径都付费的检查比它防的错误更慢）。
 
-182. `payload_page_claim_problems()` 现在只在测试和证明脚本里被调用：让 `--payload-writers` 在渲染页面的那一次
-     顺便跑它（页已经渲染了，零额外成本），并把不一致报告成 `inconsistent` 行——这样"打印这一页"和"检查这一页"
+182. `payload_page_claim_problems()` 只在测试和证明脚本里被调用：让 `--payload-writers` 在渲染页面的那一次
+     顺便跑它，并把不一致报告成 `inconsistent` 行。
+     已完成：页面先打印、payload 先写出，再判数字；一致时印 `numbers every number above is the count it claims`，
+     不一致时印 `inconsistent` 行并以 2 退出（§3.201；边界 457——只有另一条命令能触发的检查，读者手上那页仍是
+     未验证的）。
      是同一次动作。
+
+183. `payload_page_claim_problems()` 现在两条路都在用（渲染处与测试），但 `PAYLOAD_PAGE_CLAIMS` 与
+     `PAYLOAD_PAGE_SENTENCE_KEYS` 是两张各自维护的表：让 `--check` 验证它们互为逆（每个句子键都至少被一条
+     claim 读、每条 claim 的键都在句子键里），否则新加一句带数字的句子时，检查会安静地少管一句。
