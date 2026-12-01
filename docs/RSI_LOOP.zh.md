@@ -10814,6 +10814,50 @@ doctored page -> ['the page prints the claims as 6 and the counts say 10']
 **边界 461**：一个从任何调用者都到不了的分支不是检查；要么给它一个不能由自己生成出来的输入，要么删掉它，并说清
 哪个路径真的在验那一件事。
 
+### 3.204 同一个数字的两种读法，以及我上一轮删错的那条分支
+
+第 199 轮把 `claims`/`sentences` 两个数印在页面上（一句是 `the page prints N number-bearing sentence(s), and
+M claim(s) read them`），`--check` 的总结句则在结尾写成 `M claim(s) over N sentence(s)`。同一对数、两个**各自的**
+格式串，各自为自己的参数负责——于是任一句被手改成字面量，另一句照旧印真值，页面和检查各说各话而没人发现。
+
+这一轮把两句**互相**比：
+
+```
+page lagged   -> the page's claims sentence says 6 claims and the check's claims sentence says 10:
+                 one of the two sentences lagged behind the counts (boundary 462)
+page lost its numbers -> the page's claims sentence no longer prints both numbers,
+                 so the two readings cannot be compared (boundary 462)
+check lagged  -> the page's claims sentence says 10 claims and the check's claims sentence says 99: …
+```
+
+`PAYLOAD_PAGE_CROSS` 是这两句的解析表（名字、正则、它印的 counts 键），`payload_page_cross_problems()` 两边都解析
+出来再比；报错时把两边都写出来，读者才知道该改哪一句。
+
+**顺带承认上一轮删错了一条分支。** 第 199 轮我把 `payload_page_claim_table_problems()` 里「句子印的数 vs counts」
+的逐组比对删掉了，理由写的是「句子由同一份 counts 生成，这个分支从任何调用者都到不了」。**这个理由是错的**：
+把一个字面量写进格式串——`"A payload's keys are declared for 99 row(s)..."`——那个 99 就不是从 counts 来的，
+比对会当场抓住它，而这正是这项检查存在的理由。所以这一轮把它恢复，并用一条测试把「可达」钉住：
+
+```
+def test_a_number_typed_into_a_sentence_is_caught(monkeypatch):
+    ...
+    -> the sentence 'declared' prints the declared rows as 99 and the counts say 26
+```
+
+**「到不了」必须靠试着到一次来证明，不能靠对常规路径的推理。** 我当时想的是「调用者总是传自己生成的那份
+counts」，而真正的输入是源码里的字符串——检查读的是**文本**，文本可以是一个字面量。
+
+**这条分支仍然抓不到的东西**要说清楚：一份自相矛盾的 counts 字典（`claims` 被改成 13、句子也跟着印 13）它抓不到，
+因为句子就是由那份字典生成的——两个 13 彼此一致。这种事归渲染处的比对（第 197 轮，页面来自
+`format_payload_writers()`，与 counts 各是一份）。第 199 轮那条测试因此改了名字：
+`test_the_digit_comparison_cannot_catch_a_dict_that_agrees_with_itself`——**把「抓不到」写清楚，比删掉一个
+「抓不到」的分支更有用**。
+
+**边界 462**：印同一个数的两句话、来自两个格式串，就必须彼此比对；各自只对自己的参数负责的检查，永远发现不了
+其中一句掉队。
+**边界 463**：一条分支只有在「有调用者确实到不了」被证明之后才算不可达；写进格式串的字面量是可到达的输入，
+而推理常规路径永远得不出这个结论。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11564,6 +11608,12 @@ missing for the next level
      数字比对分支（句子由同一份 counts 生成，任何调用者都到不了它）——§3.203；边界 460、461。
      看见，而不是只从检查「仍然通过」里推断。
 
-185. 页面那句 `the page prints N number-bearing sentence(s), and N claim(s) read them` 和 `--check` 的
-     `N claim(s) over N sentence(s)` 是两份**独立格式化**的同源数字：让 `--check` 直接比对这两句，一句改了格式、
+185. 把页面那句 `the page prints N number-bearing sentence(s), and M claim(s) read them` 与 `--check` 总结句里的
+     `M claim(s) over N sentence(s)` 直接对比。
+     已完成：`PAYLOAD_PAGE_CROSS` + `payload_page_cross_problems()` 解析两边再比，报错时两边都点名；同时恢复了
+     第 199 轮删错的「句子印的数 vs counts」逐组比对——写进格式串的字面量让它可达（§3.204；边界 462、463）。
      另一句没跟上时，指出是哪一句落后了（而不是让两个数字各自漂移）。
+
+186. 恢复后的逐组比对现在抓得到「写死的字面量」，但只有一条测试碰到它（`declared` 那句）：让这项检查对**每一条**
+     claim 都各有一条「把它换成字面量就会报错」的测试，或者让它在一条合成页面上一次扫完所有句子，否则下一次
+     有人删句子时，被抓的仍然只是那一条被测试记住的句子。

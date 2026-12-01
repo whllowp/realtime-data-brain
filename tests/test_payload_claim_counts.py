@@ -43,10 +43,10 @@ def test_a_claim_table_with_no_reader_for_a_sentence_is_caught(monkeypatch):
     assert any("the sentence 'claims' carries a number and no claim reads it" in item for item in problems)
 
 
-def test_this_check_does_not_compare_digits():
-    # Round 199 (item 184): the sentence is built from the same counts the claim reads, so comparing them could only
-    # catch a dict that disagrees with itself -- unreachable from any caller. The rendered page is where the digits
-    # are compared (round 197); this check answers what the render cannot (boundary 461).
+def test_the_digit_comparison_cannot_catch_a_dict_that_agrees_with_itself():
+    # Round 199 (item 184) deleted the digit comparison as unreachable; round 200 restored it (a hardcoded literal in a
+    # sentence is a reachable input -- see test_payload_claim_hardcoded.py). What it still cannot catch is a counts dict
+    # that disagrees with itself: every sentence is built from that dict, so they agree with each other and with it.
     counts = dict(cli.payload_page_counts(), claims=cli.payload_page_counts()["claims"] + 3)
     problems = cli.payload_page_claim_table_problems(counts)
     assert not [item for item in problems if "prints the claims as" in item]

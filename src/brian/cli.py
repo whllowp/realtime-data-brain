@@ -1381,11 +1381,15 @@ def payload_page_claim_table_problems(counts: Optional[Mapping[str, int]] = None
         if match is None:
             problems.append("the claim for %s no longer matches the sentence it reads, so its number is unchecked "
                             "(boundary 455)" % label)
-        # Round 199 (item 184): the digits are NOT compared here. The sentence is built from the same counts the
-        # claim reads, so comparing them can only catch a dict that disagrees with itself -- a branch no caller can
-        # reach and no test can fail. The printed digits are compared where the page is rendered, against the page
-        # (round 197); this check answers the one question the render cannot: does a claim exist, and does its
-        # pattern still match the sentence it names (boundary 461).
+            continue
+        # Round 200: round 199 deleted this comparison, calling it unreachable because the sentence is built from the
+        # counts. It is reachable -- through a number typed into the format string, which no counts dict can move --
+        # and that is exactly the failure the check exists to find. "Unreachable" must be shown by trying to reach it
+        # (boundary 463).
+        for group, key in zip(match.groups(), keys):
+            if key in counts and int(group) != counts[key]:
+                problems.append("the sentence %r prints %s as %s and the counts say %d"
+                                % (sentence_key, label, group, counts[key]))
     for sentence_key in PAYLOAD_PAGE_SENTENCE_KEYS:
         if not claimed.get(sentence_key):
             problems.append("the sentence %r carries a number and no claim reads it, so --check cannot see it go "
@@ -1421,6 +1425,47 @@ def payload_check_sentence(counts: Optional[Mapping[str, int]] = None) -> str:
             % (counts["writers"], counts["file_forms"], counts["named_gaps"], counts["why_empty_values"],
                counts["verified_shapes"], counts["source_files"], counts["mechanisms"],
                counts["claims"], counts["sentences"]))
+
+
+# Round 200 (item 185): the page and the `--check` summary print the same two numbers from two separate
+# format strings. Comparing each with its own format arguments is comparing a string with itself; comparing the
+# two readings is the only way one of them can be caught lagging (boundary 462).
+PAYLOAD_PAGE_CROSS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
+    ("the page's claims sentence", r"the page prints (\d+) number-bearing sentence\(s\), and (\d+) claim\(s\) read them",
+     ("sentences", "claims")),
+    ("the check's claims sentence", r"(\d+) claim\(s\) over (\d+) sentence\(s\)", ("claims", "sentences")),
+)
+
+
+def payload_page_cross_problems(counts: Optional[Mapping[str, int]] = None) -> List[str]:
+    """Round 200 (item 185): the page and the check must not disagree about the same number.
+
+    Both sentences are built from one counts dict, by two format strings that live in different functions. When one
+    of them is edited -- a number hardcoded, a word reordered -- the other keeps printing the true value and nothing
+    notices, because each sentence is always right about its own arguments (boundary 460 in a different place). The
+    two readings are compared with each other here, and a disagreement names both so the reader can see which one
+    lagged.
+    """
+    counts = payload_page_counts() if counts is None else counts
+    sentences = {"the page's claims sentence": payload_page_sentences(counts).get("claims", ""),
+                 "the check's claims sentence": payload_check_sentence(counts)}
+    problems: List[str] = []
+    readings: Dict[str, Dict[str, int]] = {}
+    for label, pattern, keys in PAYLOAD_PAGE_CROSS:
+        match = re.search(pattern, sentences[label])
+        if match is None:
+            problems.append("%s no longer prints both numbers, so the two readings cannot be compared "
+                            "(boundary 462)" % label)
+            continue
+        readings[label] = {key: int(group) for key, group in zip(keys, match.groups())}
+    if len(readings) == 2:
+        (first_label, first), (second_label, second) = readings.items()
+        for key in sorted(set(first) & set(second)):
+            if first[key] != second[key]:
+                problems.append("%s says %d %s and %s says %d: one of the two sentences lagged behind the counts "
+                                "(boundary 462)"
+                                % (first_label, first[key], key, second_label, second[key]))
+    return problems
 
 
 def payload_check_report(problems: Optional[Sequence[str]] = None) -> Dict[str, Any]:
@@ -1769,6 +1814,8 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # Round 196 (item 181): the page's count-bearing sentences must come from one place. The digits themselves are
     # compared where a page is rendered (`payload_page_claim_problems`), because rendering costs 300 ms per call.
     problems.extend(payload_page_sentence_problems(text))
+    # Round 200 (item 185): and the page and the check must not disagree about the same number.
+    problems.extend(payload_page_cross_problems())
     # Round 198 (item 183): and the claim table covers every sentence that prints a number, read
     # from both directions, because one direction leaves the newest sentence unguarded (boundary 458).
     problems.extend(payload_page_claim_table_problems())
