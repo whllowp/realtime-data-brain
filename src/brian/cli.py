@@ -855,6 +855,25 @@ PAYLOAD_ENFORCE_ELSEWHERE: Dict[str, str] = {
 
 
 # One `if` line, with the guard text and the indentation that owns it.
+# Round 192 (item 177): an exception says *why* a shape's write site has no branch naming it. Six free-text reasons
+# cannot be checked: "both branches call the helper" can stop being true, and "a subcommand writes it" can be true of
+# the wrong function. Each shape names a mechanism, each mechanism names what it rests on, and `--check` confirms the
+# write site is really where the mechanism says (boundary 450).
+PAYLOAD_EXCEPTION_KINDS: Dict[str, str] = {
+    "--unrecorded": "helper",
+    "--from-queue (a walk)": "walk",
+    "--from-queue (a walk that measured nothing)": "walk",
+    "run": "subcommand",
+    "evaluate": "subcommand",
+    "dataset --summary-out": "subcommand",
+}
+PAYLOAD_MECHANISMS: Dict[str, str] = {
+    "helper": "the write site sits inside a helper that both branches call, so its caller is not a flag",
+    "walk": "the write site sits in the queue walk, whose guard is a local (`from_queued`), not a command flag",
+    "subcommand": "the write site sits in the entry point the parser dispatches, so no flag names it",
+}
+PAYLOAD_EXCEPTION_PROBLEMS_HINT = "PAYLOAD_EXCEPTION_KINDS names the mechanism each exception claims"
+
 PAYLOAD_GUARD = re.compile(r"^(\s*)(?:el)?if\s+([^:]+):")
 
 # Round 189 (item 174): the compound heads a hand-over can sit inside. The chain records every one on the path, not
@@ -915,6 +934,60 @@ def payload_source_heads() -> List[Tuple[str, List[str]]]:
     return heads
 
 
+def _dispatched(text: str, function: str) -> bool:
+    """Round 192: a subcommand's payload is written by the function the parser hands the run to, so that function
+    must appear as `set_defaults(func=<name>)`. The name's prefix is not the claim: `cmd_evolve` is also an entry
+    point, and a renamed writer (`progress`, a closure) keeps the prefix without being dispatched."""
+    if not function:
+        return False
+    return re.search(r"set_defaults\(func=%s\b" % re.escape(function), text) is not None
+
+
+def payload_exception_problems(text: Optional[str] = None) -> List[str]:
+    """Round 192 (item 177): an exception names a mechanism, and the write site must really be where it says.
+
+    The six reasons were prose: nothing noticed when "both branches call the helper" stopped being true, or when the
+    subcommand that writes a payload was renamed. The kind is a claim about the write site's own recorded position
+    (`function` and `chain`), so it can be compared instead of believed (boundary 450).
+    """
+    if text is None:
+        try:
+            text = _read_source("cli.py")
+        except OSError:  # pragma: no cover - the file is this module
+            return []
+    sites = {str(site["command"]): site for site in payload_enforcement_sites(text)}
+    problems: List[str] = []
+    for command in sorted(PAYLOAD_ENFORCE_ELSEWHERE):
+        kind = PAYLOAD_EXCEPTION_KINDS.get(command)
+        if not kind:
+            problems.append("%s is excepted from the branch check and does not say which mechanism keeps it out of "
+                            "the chain; %s" % (command, PAYLOAD_EXCEPTION_PROBLEMS_HINT))
+            continue
+        if kind not in PAYLOAD_MECHANISMS:
+            problems.append("the exception for %s names the mechanism %r and no mechanism here explains it"
+                            % (command, kind))
+            continue
+        site = sites.get(command)
+        if site is None:
+            continue  # a shape with no write site is already a finding
+        function = str(site.get("function") or "")
+        chain = [str(part) for part in site.get("chain") or []]
+        if kind == "subcommand" and not _dispatched(text, function):
+            problems.append("the exception for %s says a subcommand writes it, and %r is not an entry point the "
+                            "parser dispatches" % (command, function or "(no function)"))
+        elif kind == "helper" and function != "_write_unrecorded_payload":
+            problems.append("the exception for %s says a helper writes it, and its write site sits in %r"
+                            % (command, function or "(no function)"))
+        elif kind == "walk" and not any("from_queued" in part for part in chain):
+            problems.append("the exception for %s says the queue walk writes it, and its chain is %r"
+                            % (command, chain))
+    for command in sorted(PAYLOAD_EXCEPTION_KINDS):
+        if command not in PAYLOAD_ENFORCE_ELSEWHERE:
+            problems.append("%s names a mechanism and is not excepted from the branch check, so its mechanism "
+                            "explains nothing" % command)
+    return problems
+
+
 def payload_attribute(command: str) -> str:
     """The `args` attribute that selects a command: `--settle-drop-file` -> `settle_drop_file`."""
     name = command.split()[0]
@@ -958,7 +1031,10 @@ def _read_statements(text: str) -> List[Dict[str, Any]]:
     first: Optional[int] = None
     last = 0
     for token in tokenize.generate_tokens(io.StringIO("\n".join(lines)).readline):
-        if token.type in (tokenize.ENCODING, tokenize.INDENT, tokenize.DEDENT, tokenize.NL):
+        # Round 192 (item 177): a comment is not part of the statement it precedes. Gluing `# ---- eval ----`
+        # onto `def cmd_eval(...)` made the text start with `#`, so the head was `None` and the enclosing function
+        # was lost -- the mechanism a hand-over sits in could not be named, let alone checked (boundary 449).
+        if token.type in (tokenize.ENCODING, tokenize.INDENT, tokenize.DEDENT, tokenize.NL, tokenize.COMMENT):
             continue
         if token.type == tokenize.ENDMARKER:
             break
@@ -967,11 +1043,14 @@ def _read_statements(text: str) -> List[Dict[str, Any]]:
         last = max(last, token.end[0])
         if token.type == tokenize.NEWLINE:
             if first is not None:
-                piece = lines[first - 1:last]
+                # A comment *between* two code lines of one statement is dropped too: the statement's text is
+                # what its heads and its `def` are read from, and a comment can contain either word (boundary 449).
+                piece = [part.strip() for part in lines[first - 1:last]
+                         if part.strip() and not part.strip().startswith("#")]
                 where = lines[first - 1]
                 statements.append({"first": first, "last": last,
                                    "indent": len(where) - len(where.lstrip()),
-                                   "text": " ".join(part.strip() for part in piece if part.strip())})
+                                   "text": " ".join(piece)})
             first = None
             last = 0
     return statements
@@ -1009,7 +1088,7 @@ def _enclosing_chain(statements: Sequence[Mapping[str, Any]], lines: Sequence[st
             # the hand-over lives, and a chain that skips it shows a path that does not exist (boundary 441).
             chain.append(head)
             continue
-        holder_def = re.match(r"def\s+(\w+)", str(statement["text"]))
+        holder_def = re.match(r"(?:async\s+)?def\s+(\w+)", str(statement["text"]))
         if holder_def:
             function = holder_def.group(1)
             break
@@ -1225,11 +1304,19 @@ def format_payload_writers() -> str:
         lines.append("wrapped over several lines is still one branch (boundary 441). A hand-over no branch of its")
         lines.append("own command reaches is")
         lines.append("another command's write site with a declaration pinned on it (boundary 439).")
-        lines.append("%d of the %d declared shape(s) are written where no single branch names them, and each says"
+        lines.append("%d of the %d declared shape(s) are written where no single branch names them; each is grouped"
                      % (len(PAYLOAD_ENFORCE_ELSEWHERE), len(PAYLOAD_KEYS)))
-        lines.append("why. A command added here is a new row on this list, so the exception table cannot grow quietly")
-        for command, reason in sorted(PAYLOAD_ENFORCE_ELSEWHERE.items()):
-            lines.append("  %-44s %s" % (command, reason))
+        lines.append("by the mechanism that keeps it out of the chain, and `--check` confirms the write site is where")
+        lines.append("the mechanism says it is (boundary 450):")
+        for kind in sorted(PAYLOAD_MECHANISMS):
+            members = sorted(command for command in PAYLOAD_ENFORCE_ELSEWHERE
+                             if PAYLOAD_EXCEPTION_KINDS.get(command) == kind)
+            if not members:
+                continue
+            lines.append("  %-11s %s" % (kind, PAYLOAD_MECHANISMS[kind]))
+            for command in members:
+                lines.append("    %-44s %s" % (command, PAYLOAD_ENFORCE_ELSEWHERE[command]))
+        lines.append("A command added here is a new row on this list, so the exception table cannot grow quietly.")
         lines.append("`--check` reports an exception that has become stale, and one recorded for a shape with no")
         lines.append("write site at all (boundary 440).")
         # Round 189 (item 174): the vocabulary the chain reader knows, and the heads this source really uses.
@@ -1400,6 +1487,7 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # Round 187 (item 172): a count of hand-overs cannot say *where* they are. The count above is what the page
     # prints; this is what makes it mean something (boundary 439).
     problems.extend(payload_attribution_problems(text))
+    problems.extend(payload_exception_problems(text))
     # Round 189 (item 174): a head the reader does not know is a hole in every chain it holds, so the reader's
     # vocabulary is compared with the compound statements this source actually uses (boundary 443).
     problems.extend(payload_source_call_problems())

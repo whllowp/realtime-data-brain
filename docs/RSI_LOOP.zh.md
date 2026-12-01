@@ -10305,6 +10305,99 @@ the table counts one file's write sites (boundary 447)
 第一个越出它的写入都会静默地落在描述之外。
 **边界 448**：一个被检查过的 0 要写出来——它与"没有提"看起来一样，但一个是"看过并且没有"，另一个是"没人看"。
 
+### 3.197 注释不是语句的一部分：机制要被指认，才可能被检查
+
+第 191 轮把"表只描述一个文件的写出点"变成了一条被检查的断言。但表里还有六行是**例外**——
+`--unrecorded`、两条 `--from-queue`、`run`、`evaluate`、`dataset --summary-out`——它们的理由是散文：
+
+```
+--unrecorded      both of its branches call _write_unrecorded_payload, which is where the writer is handed it
+evaluate          the evaluate subcommand writes it; a subcommand is dispatched by the parser, not by a flag
+```
+
+"两条分支都调用那个 helper"、"这个子命令由 parser 派发"——都是关于代码**结构**的断言，但没有一处去核对它们。
+helper 改了名，或者子命令被换成了别的入口，这句话依然会原样印在页面上。
+
+这一轮先修一个更基础的问题，它让"核对"变得可能。
+
+**注释粘进了下一条语句。** 语句读取器按 token 组装逻辑语句，却把紧邻上方的注释也并进了 `text`：
+
+```
+# ---- eval ----            ← 被粘进下面这条语句
+def cmd_eval(args):
+```
+
+于是 `payload_branch_head` 看到的首词是 `#`（不是任何复合语句头），`re.match(r"def\s+(\w+)")` 也匹配不上——
+`evaluate` 和 `dataset --summary-out` 记录到的 `function` 都是 `None`（只有 `run` 因为上方没有注释横幅而正常，
+记到 `cmd_demo`）。修法是把 `tokenize.COMMENT` 加进要跳过的 token，并在拼接语句文本时滤掉以 `#` 开头的片段：
+
+```
+run                  -> cmd_demo
+evaluate             -> cmd_eval
+dataset --summary-out-> cmd_export
+--unrecorded         -> _write_unrecorded_payload
+--from-queue (a walk)-> cmd_evolve   chain ['from_queued is not None', 'args.verify']
+```
+
+**机制表。** 六个例外各自认领一种"为什么它不在任何分支里"：
+
+```
+helper      the write site sits inside a helper that both branches call, so its caller is not a flag
+walk        the write site sits in the queue walk, whose guard is a local (`from_queued`), not a command flag
+subcommand  the write site sits in the entry point the parser dispatches, so no flag names it
+```
+
+`PAYLOAD_EXCEPTION_KINDS` 把每个例外映射到一种机制，`payload_exception_problems()` 拿**记录下来的位置**去核对：
+`helper` 的函数必须就是那个 helper，`walk` 的链里必须有 `from_queued`，`subcommand` 的函数必须是 parser 真正派发的
+入口（`set_defaults(func=<name>)` 在源里存在）。页面也从"一行一条理由"变成按机制分组：
+
+```
+6 of the 24 declared shape(s) are written where no single branch names them; each is grouped
+by the mechanism that keeps it out of the chain, and `--check` confirms the write site is where
+the mechanism says it is (boundary 450):
+  helper      the write site sits inside a helper that both branches call, so its caller is not a flag
+    --unrecorded                                 both of its branches call _write_unrecorded_payload, …
+  subcommand  the write site sits in the entry point the parser dispatches, so no flag names it
+    dataset --summary-out                        the dataset subcommand writes it; …
+    evaluate                                     the evaluate subcommand writes it; …
+    run                                          the run subcommand writes it; …
+  walk        the write site sits in the queue walk, whose guard is a local (`from_queued`), …
+    --from-queue (a walk that measured nothing)  the same walk, when nothing was measurable
+    --from-queue (a walk)                        the walk writes one payload for every promise it measured, …
+```
+
+**`cmd_` 前缀不是"由 parser 派发"。** 第一版用 `function.startswith("cmd_")` 判 `subcommand`，测试里把 `evaluate`
+的位置改成 `cmd_evolve` 期望报错——结果什么都没报，因为 `cmd_evolve` 也以 `cmd_` 开头，而且它确实是另一个子命令的
+入口。前缀是这个仓库的命名习惯，不是派发关系。改成查**派发表**之后：`cmd_eval` 被换成任何未被派发的名字都报错
+（`'cmd_eval' is not an entry point the parser dispatches`），而 13 条 `set_defaults(func=cmd_*)` 里的任何一个名字
+都通过。这也是我这一轮第二次被"名字看起来对"骗过——`cmd_` 前缀与派发表的关系，就像第 189 轮那张"读得懂哪些头"
+的词表与文件实际用到的头的关系：**一个词要指向一个能被查的东西**。
+
+**四项证明**（`var/prove_192.py`，只在内存里改写，磁盘不变）：
+
+```
+clean: []
+dispatch moved:  ["… evaluate says a subcommand writes it, and 'cmd_eval' is not an entry point the parser dispatches"]
+helper renamed:  ["… --unrecorded says a helper writes it, and its write site sits in '_write_something_else'"]
+walk guard moved:["… --from-queue (a walk) says the queue walk writes it, and its chain is ['args.queue is not None', 'args.verify']"]
+kind dropped:    ["run is excepted from the branch check and does not say which mechanism keeps it out of the chain; …"]
+disk unchanged: True
+```
+
+`helper renamed` 那一项第一版打印了 `[]`——因为替换串的签名和文件里的不一致（`(args, payload)` vs
+`(args: argparse.Namespace, payload: Dict[str, Any])`），**证明脚本什么也没改，于是报告"干净"**。这和第 183 轮
+那句"半截检查不报错，它说一切都好"是同一件事，只是这次发生在我的证明脚本里；加了一句 `assert doctored != source`
+之后就再也不会静默通过了。
+
+**边界 449**：一条语句上方的注释不属于这条语句。把它粘进去，语句的头就读不出来，它所属的函数也点不出名字——
+而"这条写入点在哪个函数里"正是机制断言唯一能核对的依据。
+**边界 450**：例外必须指名一种检查器能在写入点核对的结构（某个函数、某条链上的某个局部变量、某张派发表）；
+散文无法核对，只会在改动之后继续原样印出。
+
+**下一项（写进 §6）**：`PAYLOAD_MECHANISMS` 里还有反向的空洞——某一种机制若不再有任何成员，那句话仍然是一句
+"规则"，只是没有对象。下一轮让 `--check` 两个方向都核：每个机制至少有一个成员，每个成员都指向一种机制，并把
+实际用到的机制数印在页面上。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11012,8 +11105,9 @@ missing for the next level
      对"非 cli.py 且非零"报出、页面写 `24 in cli.py, 0 in campaign.py`；被检查过的 0 与"没提"是两件事；
      边界 447/448）
 
-177. 例外表（`PAYLOAD_ENFORCE_ELSEWHERE`）的六条理由仍是自由文本：没有东西检查"这条理由里的机制真的存在"——
-     `both branches call _write_unrecorded_payload` 可以是假的，`a subcommand is dispatched by the parser` 也可以
-     是对的但过时。把理由从散文变成一条可验证的引用（形态 + 它指向的名字），并让 `--check` 确认那个名字在源码里
-     还成立；页面按"机制"分组，而不是按命令逐条罗列。
+177. ~~例外表的六条理由变成可核对的机制~~（第 192 轮：`PAYLOAD_EXCEPTION_KINDS` / `PAYLOAD_MECHANISMS`、
+     `payload_exception_problems()` 在写入点核对函数名、链上的 `from_queued` 与 `set_defaults(func=…)` 派发表；
+     顺带修掉注释被粘进下一条语句、导致 `function` 为 `None` 的缺陷；页面按机制分组；边界 449/450）
 
+178. `PAYLOAD_MECHANISMS` 里的机制若不再有任何成员，那句话仍是一条没有对象的规则：让 `--check` 两个方向都核
+     （每个机制至少一个成员、每个成员指向一种机制），并把实际用到的机制数印在页面上。
