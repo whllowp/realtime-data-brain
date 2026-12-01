@@ -1455,6 +1455,20 @@ PAYLOAD_PAGE_CROSS: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
 PAYLOAD_PAGE_CROSS_ALONE: Tuple[str, ...] = ("file_forms", "named_gaps", "why_empty_values")
 
 
+def _function_body(text: str, name: str) -> str:
+    """The body of one top-level function in a source text, up to the next top-level definition.
+
+    The text is normalised first: this module is CRLF on disk, and a caller that hands over raw bytes would otherwise
+    match neither `\n\n\ndef ` nor anything else that assumes one convention (round 183's lesson, in a third place).
+    """
+    text = text.replace("\r\n", "\n")
+    start = text.find("def %s(" % name)
+    if start < 0:
+        return ""
+    end = text.find("\n\n\ndef ", start + 1)
+    return text[start:] if end < 0 else text[start:end]
+
+
 def payload_check_sentence_keys(text: Optional[str] = None) -> List[str]:
     """Round 202 (item 187): the counts `payload_check_sentence()` prints, read from its own body.
 
@@ -1463,12 +1477,45 @@ def payload_check_sentence_keys(text: Optional[str] = None) -> List[str]:
     so this costs no extra file read.
     """
     text = _read_source("cli.py") if text is None else text
-    start = text.find("def payload_check_sentence(")
-    if start < 0:
-        return []
-    end = text.find("\n\n\ndef ", start + 1)
-    body = text[start:] if end < 0 else text[start:end]
-    return sorted(set(re.findall(r'counts\["([a-z_]+)"\]', body)))
+    return sorted(set(re.findall(r'counts\["([a-z_]+)"\]', _function_body(text, "payload_check_sentence"))))
+
+
+def payload_check_sentence_shape_problems(text: Optional[str] = None) -> List[str]:
+    """Round 203 (item 188): every number in the summary must be read inline from the counts.
+
+    `payload_check_sentence_keys()` finds the numbers by looking for `counts["…"]`. Written the other way -- count into
+    a variable, then format that -- the sentence prints the same digits and the parser finds only the line that filled
+    the variable, so the coverage check pairs a number with a count it never printed (boundary 467). The format
+    arguments are therefore read individually: each one has to be a counts lookup, one per conversion.
+    """
+    text = _read_source("cli.py") if text is None else text
+    function = _function_body(text, "payload_check_sentence")
+    if not function:
+        return ["the source has no payload_check_sentence(), so the summary's numbers are unchecked (boundary 467)"]
+    numbers = re.findall(r"%-?[0-9]*(?:\.[0-9]+)?d", function)
+    formatted = re.search(r"% \(([^)]*)\)", function)
+    if formatted is None:
+        return ["the check sentence no longer formats its numbers from one tuple of arguments, so no number can be "
+                "paired with the count that produced it (boundary 467)"]
+    parts = [part.strip() for part in formatted.group(1).split(",") if part.strip()]
+    inline = [part for part in parts if re.fullmatch(r'counts\["[a-z_]+"\]', part)]
+    problems: List[str] = []
+    if len(parts) != len(numbers):
+        problems.append("the check sentence prints %d number(s) and formats %d argument(s): a conversion without an "
+                        "argument, or an argument with no conversion (boundary 467)"
+                        % (len(numbers), len(parts)))
+    if len(inline) != len(parts):
+        computed = [part for part in parts if part not in inline]
+        problems.append("the check sentence formats %d number(s) and only %d of them are read inline from the counts: "
+                        "%s come(s) from somewhere else, so the coverage check pairs that number with a count it never "
+                        "printed (boundary 467)" % (len(parts), len(inline), ", ".join(computed)))
+    keys = [re.search(r'counts\["([a-z_]+)"\]', part).group(1) for part in inline]
+    duplicated = sorted({key for key in keys if keys.count(key) > 1})
+    if duplicated:
+        problems.append("the check sentence reads %s more than once, so one count is printed as two numbers (boundary "
+                        "467)" % ", ".join(repr(key) for key in duplicated))
+    return problems
+
 
 
 def payload_page_cross_problems(counts: Optional[Mapping[str, int]] = None) -> List[str]:
@@ -1882,6 +1929,9 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # Round 198 (item 183): and the claim table covers every sentence that prints a number, read
     # from both directions, because one direction leaves the newest sentence unguarded (boundary 458).
     problems.extend(payload_page_claim_table_problems())
+    # Round 203 (item 188): and the summary's own numbers are read from the counts one for one, so a
+    # rewrite that formats a variable would empty the coverage check instead of loosening it.
+    problems.extend(payload_check_sentence_shape_problems(text))
     # Round 189 (item 174): a head the reader does not know is a hole in every chain it holds, so the reader's
     # vocabulary is compared with the compound statements this source actually uses (boundary 443).
     problems.extend(payload_source_call_problems())

@@ -10947,6 +10947,51 @@ declare it alone (boundary 466)
 **边界 466**：一个数若不是每个读者都该看到它，就必须有人声明它只有一个读者；声明本身也要被检查，否则
 「只有一个读者」和「没人检查」在输出上长得一样。
 
+### 3.207 数字要「就地」从计数里读：数一数读了几次是不够的
+
+第 202 轮让总结句印的每个数都有了第二个读者（或者被声明为「只有一个读者」）。但那条检查是**数数**：
+`payload_check_sentence_keys()` 在总结句的函数体里找 `counts["…"]`，找到几个键就认为句子印了几个数。
+漏掉的情形只有一种，而它正好是本项要防的：**先把计数存进变量，再格式化那个变量**。
+
+```python
+counts = dict(payload_page_counts() if counts is None else counts)
+writers_count = counts["writers"]          # 这一行是「读」
+return "… %d writer(s), …" % (writers_count, counts["file_forms"], …)
+```
+
+句子照样印 9 个数，键解析照样找到 9 个（`writers` 是被这一行找到的），覆盖检查照旧通过——它把一个数字和
+一个「从未被印出来」的计数配了对。**我的第一版修法正是数读的次数**（`len(counts[...]) == len(%d)`），
+上面这段照样通过：那一行恰好补上了少掉的那次读。先写证明、再写测试，证明当场否掉了修法：
+
+```
+clean problems: []
+doctored problems: []          <- 第一版：数读的次数
+disk unchanged: True
+```
+
+于是改成读**格式化的参数表**本身。`payload_check_sentence` 的句型是 `"… %d …" % (counts["writers"], …)`，
+参数表是一个逗号分隔的元组，每一项都必须**恰好**是 `counts["…"]` 这种就地查找：
+
+```
+doctored problems: ['the check sentence formats 9 number(s) and only 8 of them are read inline from the counts:
+                     writers_count come(s) from somewhere else, so the coverage check pairs that number with a count
+                     it never printed (boundary 467)']
+```
+
+三条检查，一条比一条具体：数字个数与参数个数相等（一个 `%d` 没有参数，或一个参数没有 `%d`）；每个参数都是
+就地查找（借道变量的那个被点名）；同一个计数不被读两次（否则一个数被印成两个数）。
+
+**第二个坑是行尾。** `_function_body()` 用 `text.find("\n\n\ndef ")` 找函数结尾，而 `src/brian/cli.py` 在盘上是
+CRLF：两个老测试直接把 `read_bytes().decode("utf-8")` 交给 `payload_writer_problems(source=…)`，函数结尾找不到，
+函数体一直读到文件末尾，于是「9 个数」变成「整个文件的数字」，一次性报出 `formats N argument(s)`。修法不是让
+调用方去转换，而是**在读取处归一化**（第 183 轮的教训第三次出现）：`text = text.replace("\r\n", "\n")` 放在
+`_function_body` 的第一行，并加一条测试，直接拿 CRLF 的原文调它。
+
+**边界 467**：一个数字从变量里来，印出来和从计数里来一模一样；任何「这个句子印了哪些数」的解析都要读**格式化
+的参数**，而不是在函数体里找计数被提到过几次——后者会把「为变量赋值的那一次读」当成「这个数就地读了」。
+**边界 468**：只读一个函数的读取器必须先归一化行尾、并且确实停在下一个顶层定义处；否则它读的是整个文件，
+任何一条「数字个数」的结论都会变成「整个模块有多少个数字」。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11720,3 +11765,10 @@ missing for the next level
 188. `payload_check_sentence_keys()` 从函数体里读 `counts["…"]`，但这只认得「句子由 counts 直接格式化」这一种写法：
      如果哪天总结句改成先算一个变量再拼进去（`counted = ...; "...%d..." % counted`），解析会静默得到空列表，
      覆盖检查就变成「什么都不用查」——让它发现「解析到的键数少于句子里的数字个数」并报错。
+     已完成：改成读格式化的**参数表**，每一项必须是就地查找 `counts["…"]`；顺带修掉 `_function_body()` 在 CRLF
+     原文上读不到函数结尾的问题（§3.207；边界 467、468）。
+     覆盖检查就变成「什么都不用查」——让它发现「解析到的键数少于句子里的数字个数」并报错。
+
+189. 总结句的**顺序**仍然没有被检查：参数表的第 i 项和格式串里第 i 个标签之间只靠位置约定，把两个键对调
+     （或对调 `PAYLOAD_PAGE_CROSS_ALONE` 里那三个没有第二个读者的）之后，每个数仍然「就地读自计数」，而标签与
+     数字已不是一回事。让标签成为一张表（`CHECK_SENTENCE_LABELS`），并让 `--check` 按位置核对参数表。
