@@ -60,8 +60,14 @@ def test_a_write_site_that_drops_the_declaration_is_a_finding():
 
     problems = _problems(real.replace(anchor, "keys=None", 1))
 
-    assert problems == ["the payload of --unrecorded is declared and its write site does not hand the declaration"
-                        " to _write_payload, so nothing enforces it"]
+    # Two facts about the doctored source, both true: nothing hands the declaration over, and the exception that
+    # explains where `--unrecorded` is written now names no write site (round 187).
+    assert problems == [
+        "the payload of --unrecorded is declared and its write site does not hand the declaration"
+        " to _write_payload, so nothing enforces it",
+        "the page records an exception for --unrecorded (%s), and no write site hands it a declaration"
+        % cli.PAYLOAD_ENFORCE_ELSEWHERE["--unrecorded"],
+    ]
 
 
 def test_the_real_source_reports_nothing():

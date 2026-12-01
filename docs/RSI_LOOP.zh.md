@@ -10040,6 +10040,76 @@ def builder(*args):
 **边界 438**：一个标签如果只从签名推断，它就在断言一件它没看过的事；标签的含义要能被它所指的那个东西检验，
 否则标签会先说真话、再悄悄变成假话。
 
+### 3.192 交出点也要有出处：一行 `keys=` 属于哪条分支
+
+第 184 轮起，页面用 `(built)/(read)/(write)` 说每个 payload 靠什么验证；第 186 轮让每个词变成一句关于**函数体**
+的话。但 `(write)` 那一半当时只做了一件事：数 `keys=PAYLOAD_KEYS["X"]` 出现了几次。数得对，说得不对——
+
+**数字说不出位置。** 一条 `keys=PAYLOAD_KEYS["--audit"]` 如果被留在别的命令的写出点里，`--audit` 这一行的
+计数仍然是 1，页面照样说它"在写出点被强制"，而它自己的写出点其实什么都没交。第 172 项要的就是这件事：
+**每个交出点要能指回它所在的分支，而那条分支要提到这条命令。**
+
+探针（`var/probe_187.py`、`var/probe_187b.py`）把 24 个交出点的**外包围 `if` 链**（由内向外）打出来：
+
+```
+--history                        args.history
+--audit                          args.audit
+--settle-drop                    getattr(args, "settle_drop", None)
+--backfill-walks                 getattr(args, "backfill_walks", False)
+--set-domain-limit / -drain      args.json_out | getattr(args, "set_domain_limit", None) or getattr(args, "set_domain_drain", None)
+--from-queue (a walk)            from_queued is not None | args.verify
+--unrecorded                     (空)
+run / evaluate / dataset --summary-out   (空，或只有 args.json_out)
+```
+
+于是规则写成：**一条交出点的外包围链里，必须有 `args.<attr>` 或 `getattr(args, "<attr>")`**，其中 `attr` 由命令名
+推出来（`--settle-drop-file` → `settle_drop_file`，`--repair-links --apply` → `repair_links`）。链里没有它、而且这条
+命令不在例外表里，就是一条发现：
+
+```
+the declaration of --history is handed to the writer on line 4645, and no branch that reaches it names history:
+the hand-over may belong to another command's write site
+```
+
+**例外表是声明，也是被检查的对象。** 有六条命令天然不在自己的分支里：`--unrecorded` 的两个分支都走
+`_write_unrecorded_payload`；`--from-queue` 的两条行走由 `from_queued` 守着；`run`/`evaluate`/`dataset --summary-out`
+是子命令，由 parser 分派而不是某个 flag。它们进 `PAYLOAD_ENFORCE_ELSEWHERE`，每条带一句理由，页面逐条印出：
+
+```
+6 shape(s) are written where no single branch names them, and each says why:
+  --unrecorded                                 both of its branches call _write_unrecorded_payload, which is where the writer is handed it
+  evaluate                                     the evaluate subcommand writes it; a subcommand is dispatched by the parser, not by a flag
+```
+
+例外表**两个方向都查**：一条已经落在自己分支里的命令还留着例外 → `… so the exception recorded for it (…) is stale`；
+一条例外指向的 shape 根本没有交出点 → `the page records an exception for %s (…), and no write site hands it a declaration`。
+
+真跑（`var/prove_187.py`）：
+
+```
+clean problems: []
+moved problems: 2
+ - the payload of --audit is declared and its write site does not hand the declaration to _write_payload, so nothing enforces it
+ - --history is handed its declaration in 2 place(s) (lines 3706, 4645); a shape has one write site
+exception list emptied -> 6 unattributable shape(s)
+ - the declaration of --from-queue (a walk) is handed to the writer on line 5580, and no branch that reaches it names from_queue: …
+restored, clean again: True
+```
+
+把 `--audit` 的那行挪进 `--history` 的写出点，两个方向同时说话：`--audit` 说"没人交"，`--history` 说"交了两次"。
+把例外表清空，六条命令自己举手。**这就是"计数"和"出处"的差别：前者说有几处，后者说在哪。**
+
+**两个 bug 都是自己写出来的**，都在 `payload_attribute` 里：第一版把 `--backfill-claims` 原样返回（连字符没换成
+下划线），13 条假发现；第二版换成下划线却按 `" ("`/`" / "` 切分，`--repair-links --apply` 变成 `repair_links __apply`，
+还剩 1 条。最终形态只取命令名的**第一个空白分隔 token**，一次说清四种后缀写法。
+
+**它没覆盖的东西要写下来**：链只认单行的 `if ...:`，一个被拆成多行的守卫（PEP8 的长条件）在链里是空的——那会被
+报成"无法归因"，是漏报的反面（误报），不是漏报。这条写进下一项。
+
+**边界 439**：一处交出点的计数说不出它在哪；一条没有任何自己命令的分支能到达的 `keys=`，是别的命令的写出点
+上贴了一张别人的声明。
+**边界 440**：例外是一条断言，必须**两个方向都重新检查**——否则"规则不适用的地方"这张表会安静地盖住一处适用它的地方。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -10729,4 +10799,7 @@ missing for the next level
 
 171. ✅ 给三个词各配一句「成立需要什么」，并让 `--check` 检验 `(built)` / `(read)` 依赖的东西（第 186 轮）。`PAYLOAD_MARK_RULES` 三句话进页面；`payload_mark_problem(command)` 用 `inspect.getsource` + `ast` 读验证器自己的函数体：`(read)` 必须真的调用 `_read_source(`，`(built)` 必须不读源码且至少有一次调用（`ast.Call`），`(write)` 不验（写出点那一侧已由 `payload_enforcement` 覆盖）。跑证明时立刻抓到一条旧测试里的 `(read)` 桩其实什么都没读，桩因此补了一次真读取（边界 438）。
 
-172. 让 `PAYLOAD_MARK_RULES` 里 `(write)` 那句话也变成可检查的：今天它只说「声明交给写者，写者拒绝不一致的 payload」，而 `payload_enforcement` 只数「交了几次」，不数「交的是不是那一行的声明」——`keys=PAYLOAD_KEYS["--audit"]` 出现在别的命令的写出点上同样会被算作 `--audit` 已强制。让 `--check` 验证每个交出点所在的函数／分支就是那条命令自己的写出路径。
+172. ~~让 `payload_enforcement` 的计数带上出处~~（第 187 轮：`PAYLOAD_ENFORCE_ELSEWHERE`、外包围 `if` 链、
+     两个方向都查的例外表；边界 439/440）
+173. 让外包围链认得多行守卫：`if (...)` 被拆成几行时链里读不到条件，一条正确归因的交出点会被误报成"无法归因"；
+     先构造一条拆成三行的守卫确认它现在确实被误报，再让读链的人跨行读到条件结束处

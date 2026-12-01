@@ -787,7 +787,8 @@ def payload_mark(command: str) -> str:
 PAYLOAD_MARK_RULES: Dict[str, str] = {
     "built": "the verifier takes no argument and calls something: the keys come from an object it builds",
     "read": "the verifier takes the source text and parses the keys out of the file it reads",
-    "write": "no verifier here: the declaration is handed to the writer, which refuses a payload that disagrees",
+    "write": "no verifier here: the declaration is handed to the writer at the write site, and `--check` reads the "
+             "branch that reaches that line",
 }
 
 
@@ -836,6 +837,106 @@ def payload_enforcement(text: str) -> Dict[str, int]:
     for name in PAYLOAD_ENFORCE.findall(text):
         counts[name] = counts.get(name, 0) + 1
     return counts
+
+
+# Round 187 (item 172): the shapes whose hand-over no enclosing branch can attribute, each with the reason. An
+# exception is a claim too: `--check` reports one that has become stale, and one recorded for a shape with no write
+# site at all (boundaries 439/440).
+PAYLOAD_ENFORCE_ELSEWHERE: Dict[str, str] = {
+    "--unrecorded": "both of its branches call _write_unrecorded_payload, which is where the writer is handed it",
+    "--from-queue (a walk)": "the walk writes one payload for every promise it measured, guarded by from_queued",
+    "--from-queue (a walk that measured nothing)": "the same walk, when nothing was measurable",
+    "run": "the run subcommand writes it; a subcommand is dispatched by the parser, not by a flag",
+    "evaluate": "the evaluate subcommand writes it; a subcommand is dispatched by the parser, not by a flag",
+    "dataset --summary-out": "the dataset subcommand writes it; a subcommand is dispatched by the parser",
+}
+
+
+# One `if` line, with the guard text and the indentation that owns it.
+PAYLOAD_GUARD = re.compile(r"^(\s*)(?:el)?if\s+([^:]+):")
+
+
+def payload_attribute(command: str) -> str:
+    """The `args` attribute that selects a command: `--settle-drop-file` -> `settle_drop_file`."""
+    name = command.split()[0]
+    if name.startswith("--"):
+        name = name[2:]
+    return name.replace("-", "_")
+
+
+def _enclosing_chain(lines: Sequence[str], index: int) -> Tuple[List[str], Optional[str]]:
+    """The guards between a line and the top of its module, nearest first, and the function that holds it."""
+    indent = len(lines[index]) - len(lines[index].lstrip())
+    chain: List[str] = []
+    function: Optional[str] = None
+    for cursor in range(index - 1, -1, -1):
+        raw = lines[cursor]
+        if not raw.strip():
+            continue
+        own = len(raw) - len(raw.lstrip())
+        if own >= indent:
+            continue
+        indent = own
+        guard = PAYLOAD_GUARD.match(raw)
+        if guard:
+            chain.append(guard.group(2).strip())
+            continue
+        holder = re.match(r"^(\s*)def\s+(\w+)", raw)
+        if holder:
+            function = holder.group(2)
+            break
+    return chain, function
+
+
+def payload_enforcement_sites(text: str) -> List[Dict[str, Any]]:
+    """Every hand-over in the source, with the branch and function that reach it (round 187)."""
+    lines = text.replace("\r\n", "\n").splitlines()
+    sites: List[Dict[str, Any]] = []
+    for index, line in enumerate(lines):
+        for command in PAYLOAD_ENFORCE.findall(line):
+            chain, function = _enclosing_chain(lines, index)
+            sites.append({"command": command, "line": index + 1, "chain": chain, "function": function})
+    return sites
+
+
+def payload_attribution_problems(text: str) -> List[str]:
+    """Round 187 (item 172): a hand-over counts only where a branch that names that command reaches it.
+
+    Counting occurrences was not enough: the count cannot tell a declaration handed over by its own write site from
+    one left behind in another command's site, and that difference is exactly what `enforced` claims (boundary 439).
+    An unattributable place is allowed only through `PAYLOAD_ENFORCE_ELSEWHERE`, whose entries are checked in both
+    directions -- an exception that no longer applies is a claim the page repeats without a witness (boundary 440).
+    """
+    problems: List[str] = []
+    sites = payload_enforcement_sites(text)
+    by_command: Dict[str, List[Dict[str, Any]]] = {}
+    for site in sites:
+        by_command.setdefault(str(site["command"]), []).append(site)
+    for command in sorted(PAYLOAD_KEYS):
+        found = by_command.get(command, [])
+        if len(found) > 1:
+            problems.append("%s is handed its declaration in %d place(s) (lines %s); a shape has one write site"
+                            % (command, len(found), ", ".join(str(site["line"]) for site in found)))
+        if not found:
+            continue
+        attribute = payload_attribute(command)
+        selector = re.compile(r'(?:args\.%s\b|getattr\(args, "%s")' % (attribute, attribute))
+        attributed = [site for site in found if any(selector.search(guard) for guard in site["chain"])]
+        reason = PAYLOAD_ENFORCE_ELSEWHERE.get(command)
+        if not attributed and reason is None:
+            problems.append("the declaration of %s is handed to the writer on line %d, and no branch that reaches "
+                            "it names %s: the hand-over may belong to another command's write site"
+                            % (command, found[0]["line"], attribute))
+        if attributed and reason is not None:
+            problems.append("%s is handed its declaration inside its own branch, so the exception recorded for it "
+                            "(%s) is stale" % (command, reason))
+    for command, reason in sorted(PAYLOAD_ENFORCE_ELSEWHERE.items()):
+        if command not in PAYLOAD_KEYS:
+            problems.append("the page records an exception for %s, which is not a declared shape" % command)
+        elif command not in by_command:
+            problems.append("the page records an exception for %s (%s), and no write site hands it a declaration"
+                            % (command, reason))
+    return problems
 
 
 def _builder_keys(builder: Callable[..., Iterable[str]], text: Optional[str]) -> Iterable[str]:
@@ -983,6 +1084,18 @@ def format_payload_writers() -> str:
         lines.append("reports a declared payload whose write site does not hand its declaration to the writer")
         lines.append("(boundary 436). A field added to a `built` or `read` shape is found without running the")
         lines.append("pipeline; a field added to one of the others is found the first time that payload is written.")
+        # Round 187 (item 172): the count of hand-overs cannot say *where* each one is, so `--check` also reads the
+        # branch that reaches every hand-over. A shape written where no branch names it is allowed only through the
+        # exception list, and an exception is re-checked in both directions (boundaries 439/440).
+        lines.append("how each word is checked: (built)/(read) against the verifier's own body, (write) against the")
+        lines.append("branch that reaches the write site -- a hand-over no branch of its own command reaches is")
+        lines.append("another command's write site with a declaration pinned on it (boundary 439).")
+        lines.append("%d shape(s) are written where no single branch names them, and each says why:"
+                     % len(PAYLOAD_ENFORCE_ELSEWHERE))
+        for command, reason in sorted(PAYLOAD_ENFORCE_ELSEWHERE.items()):
+            lines.append("  %-44s %s" % (command, reason))
+        lines.append("`--check` reports an exception that has become stale, and one recorded for a shape with no")
+        lines.append("write site at all (boundary 440).")
         lines.append("Every reader of src/brian/cli.py is handed one text, so a caller that checks a source has all")
         lines.append("of that source checked, not half of it (boundary 434).")
     lines.append("")
@@ -1107,6 +1220,9 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
         if not enforced.get(command):
             problems.append("the payload of %s is declared and its write site does not hand the declaration to"
                             " _write_payload, so nothing enforces it" % command)
+    # Round 187 (item 172): a count of hand-overs cannot say *where* they are. The count above is what the page
+    # prints; this is what makes it mean something (boundary 439).
+    problems.extend(payload_attribution_problems(text))
     for command in sorted(PAYLOAD_BUILDERS):
         if command not in PAYLOAD_KEYS:
             problems.append("%s has a builder and no declared shape, so nothing compares them" % command)

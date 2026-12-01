@@ -1,0 +1,138 @@
+"""Round 187 (item 172): a hand-over counts only where a branch that names that command reaches it.
+
+Before this `payload_enforcement` counted `keys=PAYLOAD_KEYS["X"]` occurrences, so a hand-over left in another
+command's write site made X read as "enforced" while X's own site handed nothing (boundary 439). The exception list is
+checked in both directions (boundary 440).
+"""
+import pytest
+
+from brian import cli
+
+GUARD = '    if getattr(args, "%s", False):\n'
+
+
+def _source(guard: str, command: str) -> str:
+    return ("def cmd_evolve(args):\n"
+            + guard
+            + '        _write_payload(args.json_out, payload, keys=PAYLOAD_KEYS["%s"])\n' % command
+            + "\n"
+            "def main():\n"
+            "    return 0\n")
+
+
+@pytest.fixture()
+def one(monkeypatch):
+    """Check one shape at a time: the exception list and the declarations describe the whole source."""
+    def _one(command, exception=None):
+        monkeypatch.setattr(cli, "PAYLOAD_KEYS", {command: ("value",)})
+        monkeypatch.setattr(cli, "PAYLOAD_ENFORCE_ELSEWHERE", {} if exception is None else {command: exception})
+    return _one
+
+
+def test_a_hand_over_inside_its_own_branch_is_attributed(one):
+    one("--settle-drop")
+
+    sites = cli.payload_enforcement_sites(_source(GUARD % "settle_drop", "--settle-drop"))
+
+    assert [site["command"] for site in sites] == ["--settle-drop"]
+    assert cli.payload_attribution_problems(_source(GUARD % "settle_drop", "--settle-drop")) == []
+
+
+def test_a_hand_over_under_another_commands_branch_is_a_finding(one):
+    one("--settle-drop")
+
+    problems = cli.payload_attribution_problems(_source(GUARD % "audit", "--settle-drop"))
+
+    assert len(problems) == 1
+    assert "the declaration of --settle-drop" in problems[0]
+    assert "may belong to another command's write site" in problems[0]
+
+
+def test_a_getattr_guard_counts_as_naming_the_command(one):
+    one("--claim-round-file")
+    guard = '    if getattr(args, "claim_round_file", None):\n'
+
+    assert cli.payload_attribution_problems(_source(guard, "--claim-round-file")) == []
+
+
+def test_two_hand_overs_for_one_shape_are_a_finding(one):
+    one("--settle-drop")
+    body = ("def cmd_evolve(args):\n"
+            + GUARD % "settle_drop"
+            + '        _write_payload(o, payload, keys=PAYLOAD_KEYS["--settle-drop"])\n'
+            + '        _write_payload(o, payload, keys=PAYLOAD_KEYS["--settle-drop"])\n')
+
+    problems = cli.payload_attribution_problems(body)
+
+    assert any("is handed its declaration in 2 place(s)" in problem for problem in problems)
+
+
+def test_an_exception_that_became_stale_is_a_finding(one):
+    one("--backfill-walks", exception="a subcommand writes it")
+
+    problems = cli.payload_attribution_problems(_source(GUARD % "backfill_walks", "--backfill-walks"))
+
+    assert any("the exception recorded for it" in problem and "is stale" in problem for problem in problems)
+
+
+def test_an_exception_for_a_shape_with_no_write_site_is_a_finding(one):
+    one("--backfill-walks", exception="a subcommand writes it")
+
+    problems = cli.payload_attribution_problems("def cmd_evolve(args):\n    return 0\n")
+
+    assert any("no write site hands it a declaration" in problem for problem in problems)
+
+
+def test_an_exception_for_an_undeclared_shape_is_a_finding(one, monkeypatch):
+    one("--settle-drop")
+    monkeypatch.setattr(cli, "PAYLOAD_ENFORCE_ELSEWHERE", {"--ghost": "no such shape"})
+
+    problems = cli.payload_attribution_problems(_source(GUARD % "settle_drop", "--settle-drop"))
+
+    assert any("which is not a declared shape" in problem for problem in problems)
+
+
+def test_every_attributable_shape_names_its_own_branch():
+    """The real source: the only shapes outside their own branch are the declared exceptions."""
+    problems = cli.payload_attribution_problems(cli._read_source("cli.py"))
+    unattributed = [command for command in sorted(cli.PAYLOAD_KEYS)
+                    if command not in cli.PAYLOAD_ENFORCE_ELSEWHERE
+                    and any("the declaration of %s" % command in problem for problem in problems)]
+
+    assert unattributed == []
+
+
+def test_the_real_source_has_no_attribution_problem():
+    assert cli.payload_attribution_problems(cli._read_source("cli.py")) == []
+
+
+def test_the_attribute_comes_from_the_command_name():
+    assert cli.payload_attribute("--settle-drop-file") == "settle_drop_file"
+    assert cli.payload_attribute("--set-domain-limit / --set-domain-drain") == "set_domain_limit"
+    assert cli.payload_attribute("--repair-links --apply") == "repair_links"
+    assert cli.payload_attribute("--backfill-walks (a dry run)") == "backfill_walks"
+    assert cli.payload_attribute("--from-queue (a walk)") == "from_queue"
+    assert cli.payload_attribute("evaluate") == "evaluate"
+
+
+def test_the_page_lists_the_shapes_written_where_no_branch_names_them():
+    page = cli.format_payload_writers()
+
+    assert "%d shape(s) are written where no single branch names them" % len(cli.PAYLOAD_ENFORCE_ELSEWHERE) in page
+    for command, reason in cli.PAYLOAD_ENFORCE_ELSEWHERE.items():
+        assert command in page
+        assert reason in page
+
+
+def test_the_page_says_what_the_write_word_is_checked_against():
+    page = cli.format_payload_writers()
+
+    assert "(write) against the" in page
+    assert "branch that reaches the write site" in page
+    assert "`--check` reads the branch that reaches that line" in page
+
+
+def test_the_page_still_fits_the_terminal():
+    long_lines = [line for line in cli.format_payload_writers().splitlines() if len(line) > 170]
+
+    assert long_lines == []
