@@ -9939,6 +9939,52 @@ built、`--withheld` 是 nothing）；把验证器换成不带参数的，页面
 **边界 436**：一个声明的验证有三处（构造对象、读源码、写出时交声明），页面必须说出某一形状在哪一处生效；三处都不生效的
 形状不是措辞问题，是下一个字段会漏过去的地方——检查必须能把它指出来，而不是靠读者自己把三类数相加。
 
+### 3.190 一个词长在它说的那一行上：`(built)` / `(read)` / `(write)`
+
+第 184 轮把「每个形状靠什么验证」做成表下面的一段话：三组名字列出来，读者要把「这一行」和「那一段」对起来才知道
+某一行靠什么。**改变一行怎么读的事实，应该长在那一行上**（边界 381 的形状），所以这一轮把词搬到行尾：
+
+```
+  --campaign                                 reports                 "accepted", "backfilled_links", … (read)
+  evaluate                                   records                 "actions", "alert_id", … (built)
+  --withheld                                 reports                 "bar", "gate", "withheld", (write)
+```
+
+`(write)` 是第 184 轮那个 `nothing` 的改名：在一张**命令表**上，一个形状被检查的地方要么是一个验证器，要么就是
+写出点本身。词从 `payload_mark(command)` 来，而它读的是 `payload_verified_by`——也就是验证器的签名，所以这里
+没有第二份名单。
+
+表下面那段话因此不再重复名字，只说这些词是什么意思、各有几个：
+
+```
+each row ends with how its payload is verified -- (built), (read), (write) -- and the split is 3 built, 1 read,
+20 write: 24 of the 24 declared shape(s) hand their declaration to the writer at the write
+site, which is the only place a field added to one of those shapes would be caught.
+```
+
+**两个坑，都是「这行到底在说什么」的问题。** 第一版把词接在每个形状的 key 列表**第一段**后面，于是
+`--campaign` 的 `(read)` 落在第 105 个字符处、而它的键还接着往下排——词不在行尾，`endswith("(read)")` 自然不成立。
+改成接在 `lines[-1]`（最后一段）后面：**一个词属于一行，就该在那一行的末尾**。第二版因此让某一行变成 173 字符，
+超过页面 170 字符的上限——`_key_chunks(..., width=88)` 先把八个字符的位置留出来，最后一行才放得下那个词
+（边界 420 与 437 的交界：留白要留给你打算加的东西）。
+
+**新的检查项。** 词长在行上，就意味着「声明了但没有行」＝**没有地方写这个词**，也就没有写出点可以交出声明：
+
+```
+--ghost is declared and no row of the table writes it, so its mark has nowhere to live
+```
+
+`--check` 不能把渲染出来的词读回来当成验证（那是第 174 轮的 418 号边界：读自己的输出等于什么都没测），所以它验的是
+**表的分区**：`payload_marks()` 覆盖每一条 `PAYLOAD_WRITERS` 行、每个词都在 `PAYLOAD_MARKS` 里、每个声明形状都有一行。
+渲染层由测试钉住——`tests/test_payload_marks.py` 把每一行的最后一行读出来，断言它以 `payload_mark` 结尾，并且
+`--campaign` 那个词**不在**第一行。
+
+新增测试 10 条：每行以正确的词结尾；换了验证器签名后同一个 `--campaign` 从 `(read)` 变 `(built)`；`payload_marks()`
+恰是表的分区；段落里的计数与分区一致；多出来的声明报「没有行」；真页面与真源码一致；三个词稳定。
+
+**边界 437**：一个词如果在表下面列出，读者就要把两半对起来；把它放到行尾，同时意味着「没有行」这件事本身可以被检查——
+声明与行是两个集合，差集不为空就是漏网。留白也要留出这个词的位置：行尾要加东西，就先把它从换行宽度里减掉。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -10624,4 +10670,6 @@ missing for the next level
 
 169. ✅ 把「每个形状靠什么验证」做成页面上的一栏，并让 `--check` 报出「声明了但三处都没有生效」的形状（第 184 轮）。新增 `payload_verified_by(command)`（`built` / `read` / `nothing`，由 `inspect.signature` 决定，不写死名单）与 `payload_enforcement(text)`（数每个声明形状在源码里被交出声明几次），页面多一段「3 built / 1 read / 24 enforced where the payload is written」，`--check` 对 `enforced == 0` 的形状报「已声明、写出点没有交出声明，所以没有东西强制它」；今天 24 个形状全部被强制，去掉任意一处的 `keys=` 就立刻指出来。
 
-170. 让这 24 行自己带上「靠什么验证」——在 `--payload-writers` 的每一行 `payload` 列后加上 `(built)` / `(read)` / `(write)`，并让 `--check` 验证每一行恰好有一个标记；现在这个事实只在表下面的一段话里，读者要把两半对起来才知道某一行靠什么（边界 381 的形状：改变一行怎么读的事实应该长在那一行上）。
+170. ✅ 让每行自带「靠什么验证」（第 185 轮）。`payload_mark(command)` / `payload_marks()` 把第 184 轮的 `nothing` 改名为 `write`，并在 `--payload-writers` 每一行的**最后一段**后接上 `(built)` / `(read)` / `(write)`（换行宽度先让出八个字符，185c）；表下面那段话不再重复名字，只说三个词的含义与各自数量。`--check` 新增「声明了但没有行」：`X is declared and no row of the table writes it, so its mark has nowhere to live`。渲染层由 `tests/test_payload_marks.py` 10 条测试钉住（含「词不在第一行」与「换签名后从 read 变 built」）。
+
+171. 让 `PAYLOAD_MARKS` 的三个词各自带一句「这个词成立需要什么」，并让 `--check` 验证 `built` / `read` 两种词所依赖的东西（构造型验证器确实不需要文本、读取型验证器确实读了 `PAYLOAD_SOURCE_FILES` 里的文件）：今天 `(built)` 只意味着签名无参，而一个无参却不构造对象的函数同样会被标成 `built`。

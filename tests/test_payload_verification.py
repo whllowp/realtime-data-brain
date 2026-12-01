@@ -19,15 +19,18 @@ def test_the_page_states_the_three_kinds_with_counts(capsys):
     printed = " ".join(capsys.readouterr().out.split())
     built = len([name for name in cli.PAYLOAD_KEYS if cli.payload_verified_by(name) == "built"])
     read = len([name for name in cli.PAYLOAD_KEYS if cli.payload_verified_by(name) == "read"])
-    enforced = len([name for name in cli.PAYLOAD_KEYS if cli.payload_enforcement(cli._read_source("cli.py"))
-                    .get(name)])
+    wrote = len([name for name in cli.PAYLOAD_KEYS if cli.payload_enforcement(cli._read_source("cli.py"))
+                 .get(name)])
 
-    assert "how each shape is verified: %d built, %d read, %d enforced where the payload is written" % (
-        built, read, enforced) in printed
-    # The capture is normalised, so the display padding is gone: assert on the names, not on the columns.
-    assert "built --sensitivity, dataset --summary-out, evaluate" in printed
-    assert "read --campaign" in printed
-    assert "no verifier here, so only the write site can refuse a change" in printed
+    # Round 185 (item 170) moved the names onto the rows: the paragraph keeps the counts and says what the words
+    # mean, so this asserts both halves of that split.
+    assert "each row ends with how its payload is verified -- (built), (read), (write) -- and the split is" in printed
+    assert "and the split is %d built, %d read," % (built, read) in printed
+    assert "%d write: %d of the %d declared shape(s)" % (
+        len([name for name in cli.PAYLOAD_KEYS if cli.payload_mark(name) == "write"]), wrote,
+        len(cli.PAYLOAD_KEYS)) in printed
+    assert "24 of the 24 declared shape(s) hand their declaration to the writer" in printed
+    assert "evaluate" in printed and "(built)" in printed
 
 
 def test_the_kind_comes_from_the_verifier_it_is_not_a_list():

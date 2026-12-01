@@ -764,6 +764,26 @@ def payload_verified_by(command: str) -> str:
     return "read" if inspect.signature(builder).parameters else "built"
 
 
+# Round 185 (item 170): the three words a row may end with. `write` is the round-184 `nothing` renamed for the row --
+# on a table of commands, the place a shape is checked is either a verifier or the write site itself.
+PAYLOAD_MARKS: Tuple[str, ...] = ("built", "read", "write")
+
+
+def payload_mark(command: str) -> str:
+    """Round 185 (item 170): the word a row ends with, taken from the verifier rather than from a second list.
+
+    A fact that changes how a row is read belongs on the row (boundary 381); before this the same fact lived in a
+    paragraph under the table, so a reader had to match two halves to learn what one row relied on.
+    """
+    kind = payload_verified_by(command)
+    return "write" if kind == "nothing" else kind
+
+
+def payload_marks() -> Dict[str, str]:
+    """Every row of the table with the word it ends with -- the partition `--check` can verify without a page."""
+    return {command: payload_mark(command) for command, _payload, _kind in PAYLOAD_WRITERS}
+
+
 def payload_enforcement(text: str) -> Dict[str, int]:
     """Round 184 (item 169): how many write sites hand a declared shape its declaration.
 
@@ -835,12 +855,16 @@ def format_payload_writers() -> str:
         if command in PAYLOAD_KEYS:
             # Round 176 (item 162): an empty declaration is a claim too ("this payload has no keys"), and a
             # page that crashes on it turns a check into a traceback (boundary 422).
-            chunks = _key_chunks(PAYLOAD_KEYS[command]) or ["{} (no keys declared)"]
+            # Eight characters are held back for the word the row ends with, so the last line of a
+            # wrapped row still fits the terminal (boundary 420).
+            chunks = _key_chunks(PAYLOAD_KEYS[command], width=88) or ["{} (no keys declared)"]
             lines.append("  %-42s %-23s %s" % (command, kind, chunks[0]))
             for chunk in chunks[1:]:
                 lines.append(" " * (2 + 42 + 23) + chunk)
+            # The word ends the row, so a wrapped key list cannot bury it on its first line (boundary 437).
+            lines[-1] += " (%s)" % payload_mark(command)
         else:
-            lines.append("  %-42s %-23s %s" % (command, kind, payload))
+            lines.append("  %-42s %-23s %s (%s)" % (command, kind, payload, payload_mark(command)))
     lines.append("")
     lines.append("the file-level forms %s write" % ", ".join(PAYLOAD_BATCH_FORMS))
     lines.append("the record list of their single form: one writer, because the single form is the one that writes it.")
@@ -902,20 +926,17 @@ def format_payload_writers() -> str:
         lines.append("file, so a source that stops being readable is a finding here instead of a traceback about")
         lines.append("a payload shape (boundary 431). It cannot see a source disappearing before this module")
         lines.append("imports: `cli.py` imports `campaign.py` at startup, and that failure comes first (boundary 432).")
-        built = sorted(name for name in PAYLOAD_KEYS if payload_verified_by(name) == "built")
-        read = sorted(name for name in PAYLOAD_KEYS if payload_verified_by(name) == "read")
-        nothing = sorted(name for name in PAYLOAD_KEYS if payload_verified_by(name) == "nothing")
+        # Round 185 (item 170): the word is on the row now, so this paragraph says what the words mean and how many
+        # of each there are -- listing the names again would be a second copy of the table (boundary 437).
+        marks = payload_marks()
+        counts = {word: len([name for name in marks.values() if name == word]) for word in PAYLOAD_MARKS}
         enforced = payload_enforcement(_read_source("cli.py"))
-        lines.append("how each shape is verified: %d built, %d read, %d enforced where the payload is written"
-                     % (len(built), len(read), len([name for name in PAYLOAD_KEYS if enforced.get(name)])))
-        lines.append("  built      %s" % ", ".join(built))
-        lines.append("  read       %s" % ", ".join(read))
-        if nothing:
-            lines.append("  nothing    no verifier here, so only the write site can refuse a change:")
-            for chunk in _wrap_items(nothing):
-                lines.append("             " + chunk)
-        else:
-            lines.append("  nothing    (none): every declared shape has a verifier here")
+        lines.append("each row ends with how its payload is verified -- %s -- and the split is %d built, %d read,"
+                     % (", ".join("(%s)" % word for word in PAYLOAD_MARKS), counts["built"], counts["read"]))
+        lines.append("%d write: %d of the %d declared shape(s) hand their declaration to the writer at the write"
+                     % (counts["write"], len([name for name in PAYLOAD_KEYS if enforced.get(name)]),
+                        len(PAYLOAD_KEYS)))
+        lines.append("site, which is the only place a field added to one of those shapes would be caught.")
         lines.append("A shape in none of those three places is a finding, not a gap in the wording: `--check`")
         lines.append("reports a declared payload whose write site does not hand its declaration to the writer")
         lines.append("(boundary 436). A field added to a `built` or `read` shape is found without running the")
@@ -1029,6 +1050,13 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # enforced. The page lists which shapes are built, read, or neither; this is the part a field added tomorrow
     # would actually slip through (boundary 436).
     enforced = payload_enforcement(text)
+    # Round 185 (item 170): the mark lives on a row, so a declared shape without one has nowhere to say how it is
+    # verified -- and no row means no write site to hand the declaration to either (boundary 437).
+    marks = payload_marks()
+    for command in sorted(PAYLOAD_KEYS):
+        if command not in marks:
+            problems.append("%s is declared and no row of the table writes it, so its mark has nowhere to live"
+                            % command)
     for command in sorted(PAYLOAD_KEYS):
         if not enforced.get(command):
             problems.append("the payload of %s is declared and its write site does not hand the declaration to"
