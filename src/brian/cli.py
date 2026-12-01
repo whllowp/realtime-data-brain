@@ -857,6 +857,49 @@ PAYLOAD_ENFORCE_ELSEWHERE: Dict[str, str] = {
 # One `if` line, with the guard text and the indentation that owns it.
 PAYLOAD_GUARD = re.compile(r"^(\s*)(?:el)?if\s+([^:]+):")
 
+# Round 189 (item 174): the compound heads a hand-over can sit inside. The chain records every one on the path, not
+# only the `if` that names a command: a `with` block between the branch and the call is part of where the line is, and
+# a head the reader does not know would silently drop the branch that holds it (boundaries 441/443). The tuple is the
+# reader's vocabulary, so a head this source never uses is not a finding -- only a head it uses and the list lacks is.
+PAYLOAD_BRANCH_HEADS: Tuple[str, ...] = ("if", "elif", "else", "for", "while", "with", "try", "except", "finally",
+                                         "match", "async for", "async with")
+
+
+def payload_branch_head(text: str) -> Optional[str]:
+    """The compound head a statement starts with, longest name first so `async with` is not read as `with`."""
+    stripped = text.strip()
+    for head in sorted(PAYLOAD_BRANCH_HEADS, key=len, reverse=True):
+        if stripped == head or stripped.startswith(head + " ") or stripped.startswith(head + ":") \
+                or stripped.startswith(head + "("):
+            return head
+    return None
+
+
+def payload_header_kinds(text: str) -> List[str]:
+    """The compound heads this source actually uses, derived from its own syntax tree (round 189)."""
+    return _cached_reading("headers", text, lambda: _read_header_kinds(text))
+
+
+def _read_header_kinds(text: str) -> List[str]:
+    kinds = set()
+    for node in ast.walk(ast.parse(text)):
+        for node_type, name in ((ast.If, "if"), (ast.For, "for"), (ast.While, "while"), (ast.With, "with"),
+                                (ast.Try, "try"), (getattr(ast, "AsyncFor", None), "async for"),
+                                (getattr(ast, "AsyncWith", None), "async with"), (getattr(ast, "Match", None), "match")):
+            if node_type is not None and isinstance(node, node_type):
+                kinds.add(name)
+    return sorted(kinds)
+
+
+def payload_header_problems(text: str) -> List[str]:
+    """Round 189 (item 174): a head the source uses and the reader does not know is a hole in every chain it holds."""
+    try:
+        kinds = payload_header_kinds(text)
+    except SyntaxError as error:
+        return ["the source cannot be parsed here (%s), so the compound heads it uses are unchecked" % error]
+    return ["the source uses the compound head %r and the chain reader does not know it, so a hand-over inside it "
+            "loses the branch that holds it" % name for name in kinds if name not in PAYLOAD_BRANCH_HEADS]
+
 
 def payload_attribute(command: str) -> str:
     """The `args` attribute that selects a command: `--settle-drop-file` -> `settle_drop_file`."""
@@ -864,6 +907,24 @@ def payload_attribute(command: str) -> str:
     if name.startswith("--"):
         name = name[2:]
     return name.replace("-", "_")
+
+
+# Round 189 (item 174): both readers below walk the whole file, and `--check` runs on every `evolve` invocation, so
+# their answer is remembered. The key is the text: a doctored source hashes differently, which is exactly what the
+# proofs and the findings depend on (boundary 444: a cache keyed by identity would answer about a source that is no
+# longer in front of it).
+_SOURCE_READINGS: Dict[Tuple[str, int, int], Any] = {}
+
+
+def _cached_reading(kind: str, text: str, compute: Callable[[], Any]) -> Any:
+    key = (kind, len(text), hash(text))
+    cached = _SOURCE_READINGS.get(key)
+    if cached is None:
+        cached = compute()
+        if len(_SOURCE_READINGS) > 8:
+            _SOURCE_READINGS.clear()
+        _SOURCE_READINGS[key] = cached
+    return cached
 
 
 def payload_logical_statements(text: str) -> List[Dict[str, Any]]:
@@ -874,6 +935,10 @@ def payload_logical_statements(text: str) -> List[Dict[str, Any]]:
     missing one because the page asks for a write site that is already right (boundary 441). `tokenize` is what knows
     where a statement ends: inside brackets it emits NL, not NEWLINE.
     """
+    return _cached_reading("statements", text, lambda: _read_statements(text))
+
+
+def _read_statements(text: str) -> List[Dict[str, Any]]:
     lines = text.replace("\r\n", "\n").splitlines()
     statements: List[Dict[str, Any]] = []
     first: Optional[int] = None
@@ -919,9 +984,16 @@ def _enclosing_chain(statements: Sequence[Mapping[str, Any]], lines: Sequence[st
         if int(statement["indent"]) >= indent:
             continue
         indent = int(statement["indent"])
-        guard = PAYLOAD_GUARD.match(str(statement["text"]))
-        if guard:
-            chain.append(guard.group(2).strip())
+        head = payload_branch_head(str(statement["text"]))
+        if head in ("if", "elif"):
+            guard = PAYLOAD_GUARD.match(str(statement["text"]))
+            if guard:
+                chain.append(guard.group(2).strip())
+            continue
+        if head is not None:
+            # Every other head is recorded as the word itself: it cannot name a command, but it is part of where
+            # the hand-over lives, and a chain that skips it shows a path that does not exist (boundary 441).
+            chain.append(head)
             continue
         holder_def = re.match(r"def\s+(\w+)", str(statement["text"]))
         if holder_def:
@@ -1141,6 +1213,15 @@ def format_payload_writers() -> str:
             lines.append("  %-44s %s" % (command, reason))
         lines.append("`--check` reports an exception that has become stale, and one recorded for a shape with no")
         lines.append("write site at all (boundary 440).")
+        # Round 189 (item 174): the vocabulary the chain reader knows, and the heads this source really uses.
+        used = payload_header_kinds(_read_source("cli.py"))
+        lines.append("a branch is any compound head this reader knows, and it records one per head on the path:")
+        for chunk in _wrap_items(list(PAYLOAD_BRANCH_HEADS)):
+            lines.append("  " + chunk)
+        lines.append("`--check` compares that list with the heads this source uses (%d here: %s). A head the source"
+                     % (len(used), ", ".join(used)))
+        lines.append("uses and the list lacks drops the branch that holds its hand-overs, so it is a finding; a head")
+        lines.append("only in this list is the reader's vocabulary, not a claim about the file (boundary 443).")
         lines.append("Every reader of src/brian/cli.py is handed one text, so a caller that checks a source has all")
         lines.append("of that source checked, not half of it (boundary 434).")
     lines.append("")
@@ -1268,6 +1349,12 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # Round 187 (item 172): a count of hand-overs cannot say *where* they are. The count above is what the page
     # prints; this is what makes it mean something (boundary 439).
     problems.extend(payload_attribution_problems(text))
+    # Round 189 (item 174): a head the reader does not know is a hole in every chain it holds, so the reader's
+    # vocabulary is compared with the compound statements this source actually uses (boundary 443).
+    try:
+        problems.extend(payload_header_problems(text))
+    except RecursionError as error:  # pragma: no cover - a source this deep is not this module
+        problems.append("the source cannot be walked here (%s), so its compound heads are unchecked" % error)
     for command in sorted(PAYLOAD_BUILDERS):
         if command not in PAYLOAD_KEYS:
             problems.append("%s has a builder and no declared shape, so nothing compares them" % command)

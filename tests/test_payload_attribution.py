@@ -194,3 +194,78 @@ def test_the_page_says_the_chain_is_read_from_logical_statements():
 
     assert "read from logical statements" in page
     assert "wrapped over several lines is still one branch (boundary 441)" in page
+
+
+def test_a_with_block_between_the_branch_and_the_call_is_on_the_path(one):
+    """Round 189 (item 174): the chain used to skip it, so the recorded path was not the path."""
+    one("--audit")
+    source = ('def cmd_evolve(args):\n'
+              '    if args.audit:\n'
+              '        with open("f") as handle:\n'
+              '            _write_payload(args.json_out, payload, keys=PAYLOAD_KEYS["--audit"])\n')
+
+    sites = cli.payload_enforcement_sites(source)
+
+    assert sites[0]["chain"] == ["with", "args.audit"]
+    assert cli.payload_attribution_problems(source) == []
+
+
+def test_a_call_guarded_only_by_with_says_where_it_is(one):
+    one("--audit")
+    source = ('def cmd_evolve(args):\n'
+              '    with open("f") as handle:\n'
+              '        _write_payload(args.json_out, payload, keys=PAYLOAD_KEYS["--audit"])\n')
+
+    sites = cli.payload_enforcement_sites(source)
+
+    assert sites[0]["chain"] == ["with"]
+    assert "may belong to another command's write site" in cli.payload_attribution_problems(source)[0]
+
+
+def test_the_branch_head_reads_the_longest_name_first():
+    assert cli.payload_branch_head("async with open(x) as f") == "async with"
+    assert cli.payload_branch_head("async for row in rows") == "async for"
+    assert cli.payload_branch_head("with open(x) as f") == "with"
+    assert cli.payload_branch_head("elif args.audit:") == "elif"
+    assert cli.payload_branch_head("else:") == "else"
+    assert cli.payload_branch_head("match payload:") == "match"
+    assert cli.payload_branch_head("try:") == "try"
+    assert cli.payload_branch_head("def cmd_evolve(args):") is None
+    assert cli.payload_branch_head("payload = {}") is None
+
+
+def test_the_header_kinds_come_from_the_source_syntax():
+    source = ('def f(x):\n'
+              '    try:\n'
+              '        for row in x:\n'
+              '            pass\n'
+              '    except ValueError:\n'
+              '        with open("f") as handle:\n'
+              '            pass\n')
+
+    assert cli.payload_header_kinds(source) == ["for", "try", "with"]
+    assert cli.payload_header_problems(source) == []
+
+
+def test_a_head_the_reader_does_not_know_is_a_finding(monkeypatch):
+    monkeypatch.setattr(cli, "PAYLOAD_BRANCH_HEADS", tuple(
+        head for head in cli.PAYLOAD_BRANCH_HEADS if head != "with"))
+
+    problems = cli.payload_header_problems(cli._read_source("cli.py"))
+
+    assert problems
+    assert "compound head 'with'" in problems[0]
+    assert "loses the branch that holds it" in problems[0]
+
+
+def test_the_real_source_has_no_header_problem():
+    assert cli.payload_header_problems(cli._read_source("cli.py")) == []
+
+
+def test_the_page_names_the_heads_it_knows_and_the_ones_in_use():
+    page = cli.format_payload_writers()
+
+    assert "a branch is any compound head this reader knows" in page
+    assert "async with" in page
+    used = cli.payload_header_kinds(cli._read_source("cli.py"))
+    assert "(%d here: %s)" % (len(used), ", ".join(used)) in page
