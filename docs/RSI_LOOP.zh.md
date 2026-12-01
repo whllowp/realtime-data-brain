@@ -10574,6 +10574,89 @@ is handed to the writer on line 4645 …`）。CI 若只能 `startswith` 猜，�
 **边界 454**：判决与判决的文本必须同源——`ok`、退出码、收尾句三者都从 `counts` 与 `problems` 生成，否则
 "页面说 OK、退出码是 2"只会在有人同时看两处时被发现。
 
+### 3.200 页面上的数字是"关于某个计数的断言"，收尾句也不例外
+
+第 194 轮让页面的数交给脚本，但从页头到收尾，那些数字一直是**在渲染处手写**的：
+
+```python
+lines = ["brian payload writers: %d command(s), one writer" % counts["writers"]]
+...
+lines.append("%d write: %d of the %d declared shape(s) hand their declaration to the writer at the write"
+             % (counts["write"], len([n for n in PAYLOAD_KEYS if enforced.get(n)]), counts["declared"]))
+```
+
+其中 `enforced` 那一项还是**本地现算**的（第 185 轮留下的）：其余数字都来自 `payload_page_counts()`，只有它从一次
+独立的 `payload_enforcement()` 读取里来——也就是说，"26 行里有 26 行把声明交给了写出点"这句话，与页头那个
+`26` 不是同一个数。
+
+这一轮把**所有带数字的句子**收进 `payload_page_sentences(counts)`：
+
+```
+header          brian payload writers: %d command(s), one writer
+declared        A payload's keys are declared for %d row(s), …
+verified        `--check` also verifies %d of them, …
+source_files    The two shapes decided by a file's text are parsed from %d source file(s):
+marks           each row ends with how its payload is verified -- %s -- and the split is %d built, %d read,
+hand_overs      %d write: %d of the %d declared shape(s) hand their declaration to the writer at the write
+exceptions      %d of the %d declared shape(s) are written where no single branch names them; …
+mechanisms      %d of the %d mechanism(s) here are claimed by at least one exception; …
+undeclared      the %d row(s) not declared here describe their payload in prose, …      （仅当有未声明行）
+```
+
+`enforced` 也进了 `payload_page_counts()`，于是页面、payload、`--check` 三处读的是同一份数（边界 452 的延续）。
+第 185 轮那个"本地现算"的注释就此作废——它正是这一轮要找的东西。
+
+## 数字怎么被检查：两条路，一条便宜一条贵
+
+**贵的那条**（`payload_page_claim_problems`）：把渲染出的整页文本拿回来，按一张表把每个数字抠出来和计数比：
+
+```python
+PAYLOAD_PAGE_CLAIMS = (
+    ("the header", r"brian payload writers: (\d+) command\(s\)", ("writers",)),
+    ("the split", r"the split is (\d+) built, (\d+) read,\s+(\d+) write", ("built", "read", "write")),
+    ("the hand-overs", r"(\d+) of the (\d+) declared shape\(s\) hand their declaration", ("enforced", "declared")),
+    … 8 条
+)
+```
+
+`var/prove_196.py` 把句子改回手写的样子再跑：
+
+```
+clean: []
+hardcoded header: ['the page prints the header as 24 and the counts say 26']
+hardcoded split: ['the page prints the split as 3 and the counts say 5']
+missing: ['the page no longer prints the parsed sources, so its number is unchecked (boundary 455)']
+```
+
+**但把它接进 `--check` 的第一次尝试，把整套测试从 116 s 拖到 225 s。** 原因是路径问题，不是这个检查本身：
+`cmd_evolve` 每次运行都**急切**算一遍 `payload_writer_problems()`（第 166 轮为了闸门），而这次它要多渲染一整页
+——300 ms/次，两千多个测试各付一次。
+
+于是分两步退：
+
+1. `--check` 改读**源码**：`payload_page_sentence_problems()` 只确认每个句子确实是 `sentences["<key>"]` 取来的
+   ——真问题从来不是"数字算错"，而是"某个句子又被手写回去了"。169 s。
+2. **只在需要判决时才读**：`writer_problems = payload_writer_problems() if args.strict else []`。一次
+   `--campaign` 报告根本不产生判决，读一遍只是付款给一个不画出的结论（边界 406 的另一半）。**88 s**，比这一轮
+   开始前还快。
+
+## 不读的时候，payload 必须说出来
+
+第 167 轮起 `gate` 里有 `asked`，但它只说明"要不要判决"，不说明"有没有读过页面"。若不在 `--strict` 下不读，那么
+`page_problems: []` 就有两种含义：**读过、干净**，和**没读**（边界 410 的老问题）。所以 `gate` 多一个键：
+
+```python
+gate_report = {"asked": bool(args.strict), "page_checked": bool(args.strict), "page_problems": [...]}
+```
+
+一个测试随之改写（`tests/test_payload_reason.py::test_the_two_payloads_agree_about_the_same_page`）：`--audit --strict`
+得到 `["a problem"]`，`--campaign` 得到 `[]` 且 `page_checked is False`——两份报告不再"相同"，但它们对**同一件事**
+说的是同一句话：一次读了，一次没读。
+
+**边界 455**：页面上一个数字是关于某个计数的断言；它必须由那个计数生成（手写的那个在表长大之前一直是对的）。而
+"检查这个数字"也只能检查到这一层：数字与计数一致，说明它不是手写的；句子是否还印着，要单独查。
+**边界 456**：一个检查如果被每条路径都付款，它就让循环比自己要防的错误更慢——只在要判决时读，并在没读时说出来。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11298,3 +11381,11 @@ missing for the next level
      的文本同源）。
 181. `--check` 的 `ok` 已进 payload，但 `--payload-writers` 页面的收尾（"every row is declared above …"）
      仍是硬编码句子：让它也由 `payload_page_counts()` 生成，并让 `--check` 报告"页面收尾与计数是否一致"。
+     已完成：所有带数字的句子收进 `payload_page_sentences()`，`enforced` 进 `payload_page_counts()`；
+     `payload_page_claim_problems()` 逐条比对渲染出的数字，`payload_page_sentence_problems()` 查"句子是否仍从
+     同一处取"，`--check` 只在 `--strict` 下读页面（`gate.page_checked` 说明读没读），整套测试 225 s → 88 s
+     （§3.200；边界 455——数字是断言、必须由计数生成，456——每条路径都付费的检查比它防的错误更慢）。
+
+182. `payload_page_claim_problems()` 现在只在测试和证明脚本里被调用：让 `--payload-writers` 在渲染页面的那一次
+     顺便跑它（页已经渲染了，零额外成本），并把不一致报告成 `inconsistent` 行——这样"打印这一页"和"检查这一页"
+     是同一次动作。

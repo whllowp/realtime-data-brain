@@ -1263,9 +1263,18 @@ def payload_page_counts() -> Dict[str, int]:
         "source_files": len(PAYLOAD_SOURCE_FILES),
         "mechanisms": len(PAYLOAD_MECHANISMS),
         "exceptions": len(PAYLOAD_ENFORCE_ELSEWHERE),
+        "used_mechanisms": len([members for members in payload_mechanisms_in_use().values() if members]),
         "built": len([name for name in marks.values() if name == "built"]),
         "read": len([name for name in marks.values() if name == "read"]),
         "write": len([name for name in marks.values() if name == "write"]),
+        # Round 196 (item 181): the page printed this number from a local read while every other number came from
+        # here, so the closing sentences were the one place a count could drift from the table.
+        # The count is a whole-file reading, and `payload_page_counts()` is called several times per `evolve`
+        # (the page, its payload, the check): it goes through the same text cache as the other readers, or the
+        # check costs a 470 KB regex sweep every time it is asked a question about itself (boundary 444).
+        "enforced": len([name for name in PAYLOAD_KEYS
+                         if _cached_reading("enforcement", _read_source("cli.py"),
+                                            lambda: payload_enforcement(_read_source("cli.py"))).get(name)]),
     }
 
 
@@ -1278,6 +1287,63 @@ def payload_page_report() -> Dict[str, Any]:
         "mechanisms": payload_mechanisms_in_use(),
         "exceptions": dict(sorted(PAYLOAD_ENFORCE_ELSEWHERE.items())),
     }
+
+
+# Round 196 (item 181): every number on the page is a claim about a count. The page is generated from the counts,
+# so these patterns are how a *hardcoded* number is caught: one written by hand disagrees the first time a table grows.
+PAYLOAD_PAGE_CLAIMS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
+    ("the header", r"brian payload writers: (\d+) command\(s\)", ("writers",)),
+    ("the declared rows", r"A payload's keys are declared for (\d+) row\(s\)", ("declared",)),
+    ("the verified shapes", r"`--check` also verifies (\d+) of them", ("verified_shapes",)),
+    ("the parsed sources", r"are parsed from (\d+) source file\(s\)", ("source_files",)),
+    ("the split", r"the split is (\d+) built, (\d+) read,\s+(\d+) write", ("built", "read", "write")),
+    ("the hand-overs", r"(\d+) of the (\d+) declared shape\(s\) hand their declaration", ("enforced", "declared")),
+    ("the exceptions", r"(\d+) of the (\d+) declared shape\(s\) are written where", ("exceptions", "declared")),
+    ("the mechanisms", r"(\d+) of the (\d+) mechanism\(s\) here", ("mechanisms", "mechanisms")),
+)
+
+
+def payload_page_claim_problems(page: Optional[str] = None,
+                                counts: Optional[Mapping[str, int]] = None) -> List[str]:
+    """Round 196 (item 181): compare the numbers the page prints with the counts they claim.
+
+    The page builds those numbers from the counts, so on a page built by this module the check can only catch a
+    number written by hand or a sentence that stopped printing one -- which is exactly the failure that survived
+    thirty rounds: a sentence that counts a table is right until the table grows.
+    """
+    page = format_payload_writers() if page is None else page
+    counts = payload_page_counts() if counts is None else counts
+    problems: List[str] = []
+    for label, pattern, keys in PAYLOAD_PAGE_CLAIMS:
+        match = re.search(pattern, page)
+        if match is None:
+            problems.append("the page no longer prints %s, so its number is unchecked (boundary 455)" % label)
+            continue
+        for group, key in zip(match.groups(), keys):
+            printed = int(group)
+            if printed != counts[key]:
+                problems.append("the page prints %s as %d and the counts say %d"
+                                % (label, printed, counts[key]))
+    return problems
+
+
+def payload_page_sentence_problems(text: Optional[str] = None) -> List[str]:
+    """Round 196 (item 181): every count-bearing sentence must come from `payload_page_sentences()`.
+
+    Comparing the printed digits with the counts can only fail on a page this module built -- and rendering that page
+    costs 300 ms, which every `evolve` invocation pays (the gate computes `payload_writer_problems()` eagerly). So the
+    check reads the *source*: a sentence that stops being taken from `payload_page_sentences()` is a finding here, and
+    `payload_page_claim_problems()` compares the numbers wherever a page is actually rendered (boundary 455).
+    """
+    text = _read_source("cli.py") if text is None else text
+    problems: List[str] = []
+    # The key list is static: building the sentences would compute the whole page's counts on every `evolve`.
+    for key in PAYLOAD_PAGE_SENTENCE_KEYS:
+        marker = 'sentences["%s"]' % key
+        if marker not in text:
+            problems.append("the page prints the %s sentence without taking it from payload_page_sentences(), so its "
+                            "number can drift from the counts (boundary 455)" % key)
+    return problems
 
 
 def payload_check_sentence(counts: Optional[Mapping[str, int]] = None) -> str:
@@ -1299,10 +1365,47 @@ def payload_check_report(problems: Optional[Sequence[str]] = None) -> Dict[str, 
     return {"ok": not found, "problems": list(found), "counts": payload_page_counts()}
 
 
+PAYLOAD_PAGE_SENTENCE_KEYS: Tuple[str, ...] = ("header", "declared", "undeclared", "verified", "source_files",
+                                              "marks", "hand_overs", "exceptions", "mechanisms")
+
+
+def payload_page_sentences(counts: Optional[Mapping[str, int]] = None) -> Dict[str, str]:
+    """Round 196 (item 181): every sentence on the page that carries a number, built from the counts.
+
+    A sentence that counts a table has to read the table: written out by hand it is right until the next row and
+    silently wrong after it (boundary 424). The labels are the claims `--check` re-reads from the rendered page.
+    """
+    counts = payload_page_counts() if counts is None else counts
+    words = ", ".join("(%s)" % word for word in PAYLOAD_MARKS)
+    undeclared = counts["writers"] - counts["declared"]
+    sentences = {
+        "header": "brian payload writers: %d command(s), one writer" % counts["writers"],
+        "declared": ("A payload's keys are declared for %d row(s), and each is checked where the payload is built:"
+                     % counts["declared"]),
+        "verified": ("`--check` also verifies %d of them, each against the thing that decides its keys:"
+                     % counts["verified_shapes"]),
+        "source_files": ("The two shapes decided by a file's text are parsed from %d source file(s):"
+                         % counts["source_files"]),
+        "marks": ("each row ends with how its payload is verified -- %s -- and the split is %d built, %d read,"
+                  % (words, counts["built"], counts["read"])),
+        "hand_overs": ("%d write: %d of the %d declared shape(s) hand their declaration to the writer at the write"
+                       % (counts["write"], counts["enforced"], counts["declared"])),
+        "exceptions": ("%d of the %d declared shape(s) are written where no single branch names them; each is grouped"
+                       % (counts["exceptions"], counts["declared"])),
+        "mechanisms": ("%d of the %d mechanism(s) here are claimed by at least one exception; an unused one is a rule"
+                       % (counts["used_mechanisms"], counts["mechanisms"])),
+    }
+    if undeclared:
+        sentences["undeclared"] = (
+            "the %d row(s) not declared here describe their payload in prose, so a key can be added" % undeclared)
+    return sentences
+
+
 def format_payload_writers() -> str:
     """The inventory as a page: what each command exports, and what the one writer says when it cannot write."""
     page_counts = payload_page_counts()
-    lines = ["brian payload writers: %d command(s), one writer" % page_counts["writers"]]
+    sentences = payload_page_sentences(page_counts)
+    lines = [sentences["header"]]
     lines.append("")
     for command, payload, kind in PAYLOAD_WRITERS:
         # Round 174 (item 160): a declared row is rendered from the declaration, so the page cannot describe a
@@ -1349,15 +1452,13 @@ def format_payload_writers() -> str:
     lines.append("")
     # Round 176 (item 162): nineteen declared rows made this sentence 438 characters, so the names wrap
     # like a key list does -- the page is the deliverable (boundary 420).
-    lines.append("A payload's keys are declared for %d row(s), and each is checked where the payload is built:"
-                 % page_counts["declared"])
+    lines.append(sentences["declared"])
     for chunk in _wrap_items(sorted(PAYLOAD_KEYS)):
         lines.append("  " + chunk)
     undeclared = page_counts["writers"] - page_counts["declared"]
     lines.append("_write_payload refuses a payload whose keys disagree with the declaration (boundary 416).")
     if undeclared:
-        lines.append("the %d row(s) not declared here describe their payload in prose, so a key can be added"
-                     % undeclared)
+        lines.append(sentences["undeclared"])
         lines.append("there and no check notices (boundary 417).")
     else:
         # Round 177 (item 163): with every row declared, the old sentence read "the 0 row(s) not declared here
@@ -1367,16 +1468,14 @@ def format_payload_writers() -> str:
         lines.append("payload is built, and a payload that drops one is refused there too (boundary 424).")
         # Round 178 (item 164): a declaration checked only when its branch runs is unchecked in CI, so three of
         # them are compared against the object that builds them (boundary 426).
-        lines.append("`--check` also verifies %d of them, each against the thing that decides its keys:"
-                     % page_counts["verified_shapes"])
+        lines.append(sentences["verified"])
         for chunk in _wrap_items(sorted(PAYLOAD_BUILDERS)):
             lines.append("  " + chunk)
         lines.append("three are built from a class or a function; `--campaign` is read from `Campaign.to_dict()`")
         lines.append("and the nine assignments in its branch, because constructing one needs twelve arguments")
         lines.append("(boundaries 426/428). A field added to any of those sources is found without running the")
         lines.append("pipeline, so a declaration whose branch no test drives is still checked.")
-        lines.append("The two shapes decided by a file's text are parsed from %d source file(s):"
-                     % page_counts["source_files"])
+        lines.append(sentences["source_files"])
         for chunk in _wrap_items(["src/brian/" + name for name in PAYLOAD_SOURCE_FILES]):
             lines.append("  " + chunk)
         calls_by_file = payload_source_calls()
@@ -1389,13 +1488,8 @@ def format_payload_writers() -> str:
         lines.append("imports: `cli.py` imports `campaign.py` at startup, and that failure comes first (boundary 432).")
         # Round 185 (item 170): the word is on the row now, so this paragraph says what the words mean and how many
         # of each there are -- listing the names again would be a second copy of the table (boundary 437).
-        enforced = payload_enforcement(_read_source("cli.py"))
-        lines.append("each row ends with how its payload is verified -- %s -- and the split is %d built, %d read,"
-                     % (", ".join("(%s)" % word for word in PAYLOAD_MARKS), page_counts["built"],
-                        page_counts["read"]))
-        lines.append("%d write: %d of the %d declared shape(s) hand their declaration to the writer at the write"
-                     % (page_counts["write"], len([name for name in PAYLOAD_KEYS if enforced.get(name)]),
-                        page_counts["declared"]))
+        lines.append(sentences["marks"])
+        lines.append(sentences["hand_overs"])
         lines.append("site, which is the only place a field added to one of those shapes would be caught.")
         for word in PAYLOAD_MARKS:
             lines.append("  (%s) %s" % (word, PAYLOAD_MARK_RULES[word]))
@@ -1411,14 +1505,11 @@ def format_payload_writers() -> str:
         lines.append("wrapped over several lines is still one branch (boundary 441). A hand-over no branch of its")
         lines.append("own command reaches is")
         lines.append("another command's write site with a declaration pinned on it (boundary 439).")
-        lines.append("%d of the %d declared shape(s) are written where no single branch names them; each is grouped"
-                     % (page_counts["exceptions"], page_counts["declared"]))
+        lines.append(sentences["exceptions"])
         lines.append("by the mechanism that keeps it out of the chain, and `--check` confirms the write site is where")
         lines.append("the mechanism says it is (boundary 450):")
         mechanisms = payload_mechanisms_in_use()
-        used = sum(1 for members in mechanisms.values() if members)
-        lines.append("%d of the %d mechanism(s) here are claimed by at least one exception; an unused one is a rule"
-                     % (used, page_counts["mechanisms"]))
+        lines.append(sentences["mechanisms"])
         lines.append("with no object, so `--check` reports it (boundary 451).")
         for kind in sorted(PAYLOAD_MECHANISMS):
             members = mechanisms[kind]
@@ -1599,6 +1690,9 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # prints; this is what makes it mean something (boundary 439).
     problems.extend(payload_attribution_problems(text))
     problems.extend(payload_exception_problems(text))
+    # Round 196 (item 181): the page's count-bearing sentences must come from one place. The digits themselves are
+    # compared where a page is rendered (`payload_page_claim_problems`), because rendering costs 300 ms per call.
+    problems.extend(payload_page_sentence_problems(text))
     # Round 189 (item 174): a head the reader does not know is a hole in every chain it holds, so the reader's
     # vocabulary is compared with the compound statements this source actually uses (boundary 443).
     problems.extend(payload_source_call_problems())
@@ -3561,11 +3655,19 @@ def cmd_evolve(args: argparse.Namespace, settings: Settings) -> int:
     # --unrecorded page and its payload cannot disagree about how the debt splits (boundary 366).
     ceiling_unpayable = max(0, ceiling_missing - ceiling_file_payable - ceiling_named)
     # Round 166: the page's own claim, read by the gate rather than only by whoever remembers --check.
-    writer_problems = payload_writer_problems()
+    # Round 196: read only when a verdict is asked for. Reading it costs a whole source's worth of checks (~250 ms),
+    # and a report that charges nothing has no verdict to explain -- so a non-`--strict` run pays for a conclusion
+    # it does not draw (boundary 406: a report may differ from a check in its return code, not in its facts; here it
+    # differs in neither, because it states the verdict is not asked).
+    writer_problems = payload_writer_problems() if bool(getattr(args, "strict", False)) else []
     page_problems = len(writer_problems)
     # Round 167: `asked` is not the verdict -- it says whether a verdict was asked for at all, because a
     # report command runs the same code without one (boundary 401).
+    # Round 196: `asked` says whether a verdict was wanted; `page_checked` says whether the page was read to find
+    # one. An empty list from a page nobody read is indistinguishable from a clean page (boundary 410), so the two
+    # facts travel together.
     gate_report = {"asked": bool(getattr(args, "strict", False)),
+                   "page_checked": bool(getattr(args, "strict", False)),
                    "page_problems": [str(item) for item in writer_problems]}
 
     # Round 153: the repairs round 152 made are visible in each record's stream_path_history, and a claim the

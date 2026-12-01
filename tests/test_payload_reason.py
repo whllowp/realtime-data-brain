@@ -70,7 +70,12 @@ def test_the_two_payloads_agree_about_the_same_page(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "payload_writer_problems", lambda source=None: ["a problem"])
 
-    audit = _gate(tmp_path / "audit", "--audit")
+    audit = _gate(tmp_path / "audit", "--audit", "--strict")
     campaign = _gate(tmp_path / "campaign", "--campaign")
 
-    assert audit["page_problems"] == campaign["page_problems"] == ["a problem"]
+    # Round 196: the page is read only when a verdict is asked for, and the payload says which of the two
+    # happened -- an empty list from a page nobody read is not a clean page (boundary 410).
+    assert audit["page_problems"] == ["a problem"]
+    assert audit["page_checked"] is True
+    assert campaign["page_problems"] == []
+    assert campaign["page_checked"] is False
