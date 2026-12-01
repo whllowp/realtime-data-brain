@@ -63,6 +63,8 @@ def test_a_one_parameter_builder_receives_the_text_and_the_others_do_not(monkeyp
 
     def builder(*args):
         seen.append(len(args))
+        # A verifier marked (read) must actually read something (round 186), so this stub reads and ignores it.
+        cli._read_source("cli.py")
         return ("gate",)
 
     # "gate" also appears in the source, so the inventory scan has nothing to say about this row either.

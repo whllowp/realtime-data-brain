@@ -20,10 +20,12 @@ faked is the Laya call in `demo`/`eval`: a benchmark against a stub measures the
 from __future__ import annotations
 
 import argparse
+import ast
 import inspect
 import json
 import re
 import sys
+import textwrap
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 from pathlib import Path
@@ -779,6 +781,44 @@ def payload_mark(command: str) -> str:
     return "write" if kind == "nothing" else kind
 
 
+# Round 186 (item 171): a word is a claim about the verifier, so each one says what it requires -- and `--check` can
+# test two of the three. Before this `(built)` only meant "the signature takes no argument", so a function that
+# returned a constant would have been marked `built` and nobody would have noticed (boundary 438).
+PAYLOAD_MARK_RULES: Dict[str, str] = {
+    "built": "the verifier takes no argument and calls something: the keys come from an object it builds",
+    "read": "the verifier takes the source text and parses the keys out of the file it reads",
+    "write": "no verifier here: the declaration is handed to the writer, which refuses a payload that disagrees",
+}
+
+
+def payload_mark_problem(command: str) -> Optional[str]:
+    """Round 186 (item 171): a word is only worth printing if something tests it.
+
+    `(write)` needs no test -- it means no verifier exists, and `payload_enforcement` already covers what matters
+    there. The other two are claims about the verifier's body, and both were previously inferred from its signature
+    alone: a no-argument function returning a constant, or a text-taking function that ignores the text, would have
+    carried a word that was false. This reads the verifier's own source (boundaries 426/438).
+    """
+    builder = PAYLOAD_BUILDERS.get(command)
+    if builder is None:
+        return None
+    mark = payload_mark(command)
+    try:
+        source = textwrap.dedent(inspect.getsource(builder))
+    except (OSError, TypeError) as error:
+        return "%s is marked (%s) and its verifier's source cannot be read here (%s)" % (command, mark, error)
+    reads = "_read_source(" in source
+    if mark == "read" and not reads:
+        return "%s is marked (read) and its verifier never reads a source file" % command
+    if mark == "built":
+        if reads:
+            return "%s is marked (built) and its verifier reads a source file, so it is a (read) shape" % command
+        if not any(isinstance(node, ast.Call) for node in ast.walk(ast.parse(source))):
+            return ("%s is marked (built) and its verifier calls nothing, so it builds no object to take keys from"
+                    % command)
+    return None
+
+
 def payload_marks() -> Dict[str, str]:
     """Every row of the table with the word it ends with -- the partition `--check` can verify without a page."""
     return {command: payload_mark(command) for command, _payload, _kind in PAYLOAD_WRITERS}
@@ -937,6 +977,8 @@ def format_payload_writers() -> str:
                      % (counts["write"], len([name for name in PAYLOAD_KEYS if enforced.get(name)]),
                         len(PAYLOAD_KEYS)))
         lines.append("site, which is the only place a field added to one of those shapes would be caught.")
+        for word in PAYLOAD_MARKS:
+            lines.append("  (%s) %s" % (word, PAYLOAD_MARK_RULES[word]))
         lines.append("A shape in none of those three places is a finding, not a gap in the wording: `--check`")
         lines.append("reports a declared payload whose write site does not hand its declaration to the writer")
         lines.append("(boundary 436). A field added to a `built` or `read` shape is found without running the")
@@ -1053,6 +1095,10 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # Round 185 (item 170): the mark lives on a row, so a declared shape without one has nowhere to say how it is
     # verified -- and no row means no write site to hand the declaration to either (boundary 437).
     marks = payload_marks()
+    for command in sorted(PAYLOAD_BUILDERS):
+        problem = payload_mark_problem(command)
+        if problem:
+            problems.append(problem)
     for command in sorted(PAYLOAD_KEYS):
         if command not in marks:
             problems.append("%s is declared and no row of the table writes it, so its mark has nowhere to live"

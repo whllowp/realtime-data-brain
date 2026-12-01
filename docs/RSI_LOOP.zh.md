@@ -9985,6 +9985,61 @@ site, which is the only place a field added to one of those shapes would be caug
 **边界 437**：一个词如果在表下面列出，读者就要把两半对起来；把它放到行尾，同时意味着「没有行」这件事本身可以被检查——
 声明与行是两个集合，差集不为空就是漏网。留白也要留出这个词的位置：行尾要加东西，就先把它从换行宽度里减掉。
 
+### 3.191 一个词是一句关于函数体的话，不只是关于签名的话
+
+第 185 轮把 `(built)` / `(read)` / `(write)` 放到了行尾，但那三个词当时只有一个来源：`inspect.signature`。
+于是 `(built)` 的全部含义是「这个验证器不收参数」——**一个不收参数、直接 `return ("gate",)` 的函数也会被标成 `built`**，
+而它什么对象都没构造、什么键都没读到。词是真的，事情是假的。
+
+这一轮每个词带一句「它成立需要什么」，并且 `--check` 去验其中两个：
+
+```
+  (built) the verifier takes no argument and calls something: the keys come from an object it builds
+  (read) the verifier takes the source text and parses the keys out of the file it reads
+  (write) no verifier here: the declaration is handed to the writer, which refuses a payload that disagrees
+```
+
+`payload_mark_problem(command)` 读验证器自己的源码（`inspect.getsource` + `textwrap.dedent` + `ast`）：
+
+- `(read)` 要求源码里**真的**出现 `_read_source(`——标成 read 却一行都不读，是问题；
+- `(built)` 要求源码里**没有** `_read_source(`（否则它其实是 read 的形状），并且**至少有一次调用**（`ast.Call`）
+  ——「不收参数但什么都不调用」正是这一项要抓的那种函数；
+- `(write)` 不验：它意味着没有验证器，而写出点那一侧已经由 `payload_enforcement` 覆盖了。
+
+跑一次证明（`var/prove_186.py`；桩函数必须写在真实文件里，`inspect.getsource` 才读得到）：
+
+```
+clean: []
+mark problems: [None, None, None, None]
+built stub -> --sensitivity is marked (built) and its verifier calls nothing, so it builds no object to take keys from
+read stub -> --sensitivity is marked (read) and its verifier never reads a source file
+restored: None
+clean again: []
+```
+
+**新规则抓住的第一个东西是一条我自己的旧测试。** 第 183 轮的
+`test_a_one_parameter_builder_receives_the_text_and_the_others_do_not` 用了一个 `def builder(*args)` 桩，
+只 `append` 一次然后返回常量——它被标成 `(read)`，因为签名有一个参数。套件立刻报
+`evaluate is marked (read) and its verifier never reads a source file`。修法是让桩真的读一次（读而不用）：
+
+```python
+def builder(*args):
+    seen.append(len(args))
+    # A verifier marked (read) must actually read something (round 186), so this stub reads and ignores it.
+    cli._read_source("cli.py")
+    return ("gate",)
+```
+
+这条修法本身说明了这个检查的用处：**一个只为测试而存在的桩，也会被要求满足它声称的那个词。**
+
+新增测试 `tests/test_payload_mark_rules.py`（8 条）：每个词都有规则句；页面在计数下面印出三条规则；
+`(built)` 的验证器什么都不调用 → 报；`(read)` 的验证器不读文件 → 报；一个**零参数**却读文件的验证器 → 报「它其实是 read 的形状」；
+四个真验证器各自通过；没有验证器的形状不需要词测试；真源码无问题。
+`test_payload_problems_source.py` 里的桩按新规则补了一次读取。
+
+**边界 438**：一个标签如果只从签名推断，它就在断言一件它没看过的事；标签的含义要能被它所指的那个东西检验，
+否则标签会先说真话、再悄悄变成假话。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -10672,4 +10727,6 @@ missing for the next level
 
 170. ✅ 让每行自带「靠什么验证」（第 185 轮）。`payload_mark(command)` / `payload_marks()` 把第 184 轮的 `nothing` 改名为 `write`，并在 `--payload-writers` 每一行的**最后一段**后接上 `(built)` / `(read)` / `(write)`（换行宽度先让出八个字符，185c）；表下面那段话不再重复名字，只说三个词的含义与各自数量。`--check` 新增「声明了但没有行」：`X is declared and no row of the table writes it, so its mark has nowhere to live`。渲染层由 `tests/test_payload_marks.py` 10 条测试钉住（含「词不在第一行」与「换签名后从 read 变 built」）。
 
-171. 让 `PAYLOAD_MARKS` 的三个词各自带一句「这个词成立需要什么」，并让 `--check` 验证 `built` / `read` 两种词所依赖的东西（构造型验证器确实不需要文本、读取型验证器确实读了 `PAYLOAD_SOURCE_FILES` 里的文件）：今天 `(built)` 只意味着签名无参，而一个无参却不构造对象的函数同样会被标成 `built`。
+171. ✅ 给三个词各配一句「成立需要什么」，并让 `--check` 检验 `(built)` / `(read)` 依赖的东西（第 186 轮）。`PAYLOAD_MARK_RULES` 三句话进页面；`payload_mark_problem(command)` 用 `inspect.getsource` + `ast` 读验证器自己的函数体：`(read)` 必须真的调用 `_read_source(`，`(built)` 必须不读源码且至少有一次调用（`ast.Call`），`(write)` 不验（写出点那一侧已由 `payload_enforcement` 覆盖）。跑证明时立刻抓到一条旧测试里的 `(read)` 桩其实什么都没读，桩因此补了一次真读取（边界 438）。
+
+172. 让 `PAYLOAD_MARK_RULES` 里 `(write)` 那句话也变成可检查的：今天它只说「声明交给写者，写者拒绝不一致的 payload」，而 `payload_enforcement` 只数「交了几次」，不数「交的是不是那一行的声明」——`keys=PAYLOAD_KEYS["--audit"]` 出现在别的命令的写出点上同样会被算作 `--audit` 已强制。让 `--check` 验证每个交出点所在的函数／分支就是那条命令自己的写出路径。
