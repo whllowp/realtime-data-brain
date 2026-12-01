@@ -1268,6 +1268,10 @@ def payload_page_counts() -> Dict[str, int]:
         "mechanisms": len(PAYLOAD_MECHANISMS),
         "exceptions": len(PAYLOAD_ENFORCE_ELSEWHERE),
         "used_mechanisms": len([members for members in payload_mechanisms_in_use().values() if members]),
+        # Round 199 (item 184): the page and the check must each say how many claims read the numbers, or a
+        # claim table that shrank reads as one that still passes (boundary 460).
+        "sentences": len(PAYLOAD_PAGE_SENTENCE_KEYS),
+        "claims": len(PAYLOAD_PAGE_CLAIMS),
         "built": len([name for name in marks.values() if name == "built"]),
         "read": len([name for name in marks.values() if name == "read"]),
         "write": len([name for name in marks.values() if name == "write"]),
@@ -1310,6 +1314,8 @@ PAYLOAD_PAGE_CLAIMS: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     ("the exceptions", "exceptions", r"(\d+) of the (\d+) declared shape\(s\) are written where",
      ("exceptions", "declared")),
     ("the mechanisms", "mechanisms", r"(\d+) of the (\d+) mechanism\(s\) here", ("mechanisms", "mechanisms")),
+    ("the claims", "claims", r"the page prints (\d+) number-bearing sentence\(s\), and (\d+) claim\(s\) read them",
+     ("sentences", "claims")),
 )
 
 
@@ -1375,11 +1381,11 @@ def payload_page_claim_table_problems(counts: Optional[Mapping[str, int]] = None
         if match is None:
             problems.append("the claim for %s no longer matches the sentence it reads, so its number is unchecked "
                             "(boundary 455)" % label)
-            continue
-        for group, key in zip(match.groups(), keys):
-            if key in counts and int(group) != counts[key]:
-                problems.append("the sentence %r prints %s as %s and the counts say %d"
-                                % (sentence_key, label, group, counts[key]))
+        # Round 199 (item 184): the digits are NOT compared here. The sentence is built from the same counts the
+        # claim reads, so comparing them can only catch a dict that disagrees with itself -- a branch no caller can
+        # reach and no test can fail. The printed digits are compared where the page is rendered, against the page
+        # (round 197); this check answers the one question the render cannot: does a claim exist, and does its
+        # pattern still match the sentence it names (boundary 461).
     for sentence_key in PAYLOAD_PAGE_SENTENCE_KEYS:
         if not claimed.get(sentence_key):
             problems.append("the sentence %r carries a number and no claim reads it, so --check cannot see it go "
@@ -1410,9 +1416,11 @@ def payload_check_sentence(counts: Optional[Mapping[str, int]] = None) -> str:
     """Round 195: the `--check` summary, built from the same counts the payload carries, so a test can rebuild it."""
     counts = dict(payload_page_counts() if counts is None else counts)
     return ("the page and the source agree: %d writer(s), %d file-level form(s), %d named gap(s), "
-            "%d why_empty value(s), %d verified shape(s), %d source file(s), %d mechanism(s)"
+            "%d why_empty value(s), %d verified shape(s), %d source file(s), %d mechanism(s), "
+            "%d claim(s) over %d sentence(s)"
             % (counts["writers"], counts["file_forms"], counts["named_gaps"], counts["why_empty_values"],
-               counts["verified_shapes"], counts["source_files"], counts["mechanisms"]))
+               counts["verified_shapes"], counts["source_files"], counts["mechanisms"],
+               counts["claims"], counts["sentences"]))
 
 
 def payload_check_report(problems: Optional[Sequence[str]] = None) -> Dict[str, Any]:
@@ -1426,7 +1434,7 @@ def payload_check_report(problems: Optional[Sequence[str]] = None) -> Dict[str, 
 
 
 PAYLOAD_PAGE_SENTENCE_KEYS: Tuple[str, ...] = ("header", "declared", "undeclared", "verified", "source_files",
-                                              "marks", "hand_overs", "exceptions", "mechanisms")
+                                              "marks", "hand_overs", "exceptions", "mechanisms", "claims")
 
 
 def payload_page_sentences(counts: Optional[Mapping[str, int]] = None) -> Dict[str, str]:
@@ -1456,6 +1464,10 @@ def payload_page_sentences(counts: Optional[Mapping[str, int]] = None) -> Dict[s
                        % (counts["exceptions"], counts["declared"])),
         "mechanisms": ("%d of the %d mechanism(s) here are claimed by at least one exception; an unused one is a rule"
                        % (counts["used_mechanisms"], counts["mechanisms"])),
+        # Round 199 (item 184): the count of claims is itself a number the page prints, so it gets a sentence --
+        # and that sentence gets a claim, or the table would fail its own inverse check (boundary 458).
+        "claims": ("the page prints %d number-bearing sentence(s), and %d claim(s) read them"
+                   % (counts["sentences"], counts["claims"])),
     }
     if undeclared:
         sentences["undeclared"] = (
@@ -1599,6 +1611,8 @@ def format_payload_writers() -> str:
         lines.append("vocabulary, not a claim about the file (boundary 443).")
         lines.append("Every reader of src/brian/cli.py is handed one text, so a caller that checks a source has all")
         lines.append("of that source checked, not half of it (boundary 434).")
+    lines.append("")
+    lines.append(sentences["claims"])
     lines.append("")
     lines.append("A command that starts or stops writing a payload fails tests/test_payload_inventory.py until this")
     lines.append("table and its count move together (boundary 392).")

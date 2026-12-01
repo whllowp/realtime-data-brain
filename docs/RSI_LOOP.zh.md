@@ -10767,6 +10767,53 @@ undeclared counts: 2 problems: []
 **边界 459**：只在有内容时才印的句子，缺席是合法的，检查必须区分「没有这句」和「这句不在了」；否则正确的页面会
 被反复判错，而「检查在报错」和「检查错了」在输出上长得一样。
 
+### 3.203 会缩短的检查：把 claim 数印到页面上，也写进检查的那句话里
+
+第 198 轮让 claim 表和句子表互为逆。但那一轮之后还有一件事没被说出：**claim 表缩短时，页面和检查都不会变红。**
+
+原因很简单：逆向检查只看两件事——「每个句子有没有 claim」「每个 claim 的句子在不在」。删掉一条 claim，只要顺手删掉
+它对应的句子，两边仍然是彼此的逆，检查照过。**一张只与自己比较的表，缩小时永远是一致的。**
+
+这一轮把「有多少条 claim」变成一个印出来的数字：`payload_page_counts()` 增加 `sentences` 与 `claims` 两个键，
+页面多一句自己的句子（并因此多一条 claim 读它——否则新句子从诞生起又没人管，正是第 198 轮的那个病）：
+
+```
+the page prints 10 number-bearing sentence(s), and 10 claim(s) read them
+```
+
+`--check` 的总结句也带上：
+
+```
+checked  the page and the source agree: 26 writer(s), 4 file-level form(s), 0 named gap(s),
+         3 why_empty value(s), 6 verified shape(s), 2 source file(s), 3 mechanism(s),
+         10 claim(s) over 10 sentence(s)
+```
+
+真跑（`var/prove_199.py`）：
+
+```
+counts: 10 claims over 10 sentences
+page line:  ['the page prints 10 number-bearing sentence(s), and 10 claim(s) read them']
+check line: … 3 mechanism(s), 10 claim(s) over 10 sentence(s)
+clean table problems: []   clean page problems: []
+shrunk page: ['the page prints 10 number-bearing sentence(s), and 9 claim(s) read them']
+shrunk problems: ["the sentence 'claims' carries a number and no claim reads it, so --check cannot see it go wrong (boundary 458)"]
+doctored page -> ['the page prints the claims as 6 and the counts say 10']
+```
+
+注意第二行：删掉一条 claim 后，**页面自己就说 10 句只有 9 条 claim 在读**。读者不必从「检查还是通过的」里推断什么，
+数字就印在那里；而检查同时点名了没人读的那一句。
+
+**顺手删掉了一条永不可达的分支。** `payload_page_claim_table_problems()` 原本还逐组比对「句子印出的数字 == counts」。
+但句子是由同一份 counts 生成的，这个比较只有在 counts 与它自己矛盾时才会失败——**任何调用者都到不了，任何测试也
+失败不了**。它被删掉了，并留下注释说明理由：数字的比对在渲染处做（第 197 轮，拿真实页面比），这里只回答渲染处
+回答不了的问题——claim 在不在、正则还匹不匹配它命名的那句（边界 461）。一个守卫如果永远不响，就不该留在那里
+假装守着什么（第 36 轮边界 79 的同类）。
+
+**边界 460**：只与自己比较的检查，在两边同时缩短时永远通过；数量本身要被印出来，缩短才是一个能看见的数字。
+**边界 461**：一个从任何调用者都到不了的分支不是检查；要么给它一个不能由自己生成出来的输入，要么删掉它，并说清
+哪个路径真的在验那一件事。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11510,6 +11557,13 @@ missing for the next level
      459——只在有内容时才印的句子，缺席是合法的）。
      claim 读、每条 claim 的键都在句子键里），否则新加一句带数字的句子时，检查会安静地少管一句。
 
-184. `payload_page_claim_table_problems()` 现在两向都查，但 `--check` 的总结句里没有说它读了几条 claim：
-     让总结句带上 claim 数，并让页面说 `N 句带数字的句子，N 条 claim 在读`——claim 表缩短时，读者要能在页面上
+184. 让 `--check` 的总结句带上 claim 数，并让页面自己说「N 句带数字的句子、N 条 claim 在读」。
+     已完成：`payload_page_counts()` 增加 `sentences`/`claims`，页面多一句 `the page prints N number-bearing
+     sentence(s), and N claim(s) read them`（并因此多一条 claim 读它），`--check` 总结句以
+     `N claim(s) over N sentence(s)` 结尾；顺手删掉 `payload_page_claim_table_problems()` 里那条永不可达的
+     数字比对分支（句子由同一份 counts 生成，任何调用者都到不了它）——§3.203；边界 460、461。
      看见，而不是只从检查「仍然通过」里推断。
+
+185. 页面那句 `the page prints N number-bearing sentence(s), and N claim(s) read them` 和 `--check` 的
+     `N claim(s) over N sentence(s)` 是两份**独立格式化**的同源数字：让 `--check` 直接比对这两句，一句改了格式、
+     另一句没跟上时，指出是哪一句落后了（而不是让两个数字各自漂移）。

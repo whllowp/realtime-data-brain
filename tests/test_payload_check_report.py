@@ -31,11 +31,17 @@ def test_the_sentence_is_rebuilt_from_the_counts():
     counts = cli.payload_page_counts()
     sentence = cli.payload_check_sentence(counts)
 
+    # Round 199 (item 184): the sentence now also says how many claims read the page's numbers, so a claim table
+    # that shrank cannot be read as a page that still passes (boundary 460).
     assert sentence == (
         "the page and the source agree: %d writer(s), %d file-level form(s), %d named gap(s), "
-        "%d why_empty value(s), %d verified shape(s), %d source file(s), %d mechanism(s)"
+        "%d why_empty value(s), %d verified shape(s), %d source file(s), %d mechanism(s), "
+        "%d claim(s) over %d sentence(s)"
         % (counts["writers"], counts["file_forms"], counts["named_gaps"], counts["why_empty_values"],
-           counts["verified_shapes"], counts["source_files"], counts["mechanisms"]))
+           counts["verified_shapes"], counts["source_files"], counts["mechanisms"],
+           counts["claims"], counts["sentences"]))
+    assert counts["claims"] == len(cli.PAYLOAD_PAGE_CLAIMS)
+    assert counts["sentences"] == len(cli.PAYLOAD_PAGE_SENTENCE_KEYS)
 
 
 def test_the_verifier_does_not_run_the_check_it_belongs_to():
