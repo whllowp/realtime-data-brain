@@ -9817,6 +9817,63 @@ checked           ... 2 source file(s)
 **遗留（下一项）**：`payload_writer_problems(source=…)` 收一个源码字符串参数，但只有一半的检查用它
 （另一半点 `_campaign_keys()` 仍读磁盘）。传进来一份文本却只检查了一半，读者会以为整个检查都落在那个文件上。
 
+### 3.188 交给检查的那份源码，要交到每一个读它的地方
+
+第 165 轮的 `payload_writer_problems(source=...)` 有一个自己没说的裂缝：传进来的文本只喂给「清单那一半」扫描，
+而另一半——`--campaign` 那个读分支赋值的验证器——仍然去磁盘上读 `cli.py`。于是调用者交了一份被改过的源码，
+拿到的是「半份检查 + 一句合格」，而恰恰是没被检查的那一半在读分支里的键。
+
+修法不是加参数，而是让参数真的到达读者：`_campaign_keys(branch_text=None)`，当调用者给了文本就用它，没给才读盘。
+`PAYLOAD_BUILDERS` 里另外三个成员是**构造对象**的（第 178 轮），它们不接受文本也不该接受，所以谁拿到文本由签名决定，
+不由猜测决定：
+
+```python
+def _builder_keys(builder, text):
+    if text is not None and inspect.signature(builder).parameters:
+        return builder(text)
+    return builder()
+```
+
+跑一次证明（`var/prove_183.py`，全部在内存里做，磁盘不动）：
+
+```
+clean source, problems: []
+campaign keys from real text: 68
+doctored source, problems: 1
+  --campaign has the key(s) ghost_of_this_proof and the declaration does not list them
+branch-only text still yields the ghost: True
+disk is unchanged: True
+```
+
+改动之前这一份被改过的源码会是 `problems: []`——因为读分支的那一半看的是磁盘上的原件。**这就是「半份检查」的样子：
+它不是报错，它是报平安。**
+
+**第一个版本又踩了同一个坑的第二面。** 我让 `_campaign_keys` 直接用交进来的文本切分支，结果全套测试里两条失败：
+它们交给检查的是 `Path(cli.__file__).read_bytes().decode("utf-8")`——**带 `\r\n` 的原始字节**。第 179 轮我在磁盘读的那一侧
+归一化过行尾，这次轮到调用者这一侧：读的人要归一化，而不是要求每个调用者都记得。于是 `branch_text.replace("\r\n", "\n")`
+进了读者（边界 435）。这也说明一件事：**同一个约定要在两处生效，就必须在真正解析的那一处实现。**
+
+页面上多一句：
+
+```
+Every reader of src/brian/cli.py is handed one text, so a caller that checks a source has all
+of that source checked, not half of it (boundary 434).
+```
+
+它说的是这次改动之后才为真的事。之前那句页面上没有写，因为之前它并不为真——**页面不写自己做不到的事**，这是第 181 轮
+那条边界（432）往回长出来的另一枝。
+
+新增测试 `tests/test_payload_problems_source.py`（10 条）：真源码无问题；交一份带 `payload["ghost_of_this_proof"] = 1`
+的源码时，`--campaign` 那一行被报出来，且**只有**那一条；`_campaign_keys(改过的文本)` 有 ghost、原件没有；`campaign.py`
+仍然从磁盘读（参数从来没声称是它，`from_text - from_disk` 恰好一个键）；不带文本时与声明逐键相等；带一个参数的
+验证器会拿到文本、三个构造型验证器不拿；页面写着那句一条文本的规则；CRLF 文本归一化后与原件一致；两个源文件都可读。
+
+**边界 434**：一个检查的参数如果只对它的部分读者生效，那它就不是这个检查的参数——调用者会以为整份检查都落在他交的那份
+输入上，而被他忽略的那一半恰好是最需要看的（它读的是分支，而分支正是会漂移的部分）。
+**边界 435**：同一个约定（行尾归一化）要在两处生效，就必须在真正解析的那一处实现；在读取端实现它，等于要求每个调用者
+都记得同一个细节，而他们不会。
+
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -10498,4 +10555,6 @@ missing for the next level
 
 167. ✅ 让 `--payload-writers` 列出 `--check` 解析的源码文件，并由 `--check` 两侧对齐（第 181 轮）。新增 `PAYLOAD_SOURCE_FILES = ("cli.py", "campaign.py")` 与 `_read_source_names(text)`（从源码里读出真实的 `_read_source("...")` 调用）；页面上多一段范围声明，`--check` 汇总多 `2 source file(s)`，并双向比对「页面列的文件」与「源码里的读取点」。跑一次证明时发现原句承诺过大：`campaign.py` 被移走时 `cli.py` 在 import 阶段就挂了，检查根本没有机会运行——承诺因此缩到「停止可读」，并在同一段里写明它看不见的那一段。
 
-168. 让 `payload_writer_problems(source=...)` 要么对两个读者都生效（把源码文本传给 `_campaign_keys`），要么去掉这个参数：现在传进来的文本只影响一半的检查，另一半仍读磁盘，而调用者会以为整份检查都落在那个文件上。
+168. ✅ 让 `payload_writer_problems(source=...)` 对两个读者都生效（第 183 轮）。`_campaign_keys(branch_text=None)` 收下调用者的文本，`_builder_keys(builder, text)` 按签名决定谁拿文本（构造型验证器不拿，读文件的拿），读者自己归一化 `\r\n`；页面写「每个读者拿到的是同一份文本」，`prove_183` 证明一份被改过的源码现在会报出分支里的 ghost 键（改动前它报平安）。
+
+169. 让 `--payload-writers` 页面把「哪些形状是靠构造对象验证的、哪些是靠读源码验证的」做成一条可检查的列，并让 `--check` 报出「一个形状声明了但既没有 builder 也没有 reader」的情况：今天这种形状只在页面文字里被提到，检查发现不了它其实没人验证。

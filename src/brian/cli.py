@@ -20,6 +20,7 @@ faked is the Laya call in `demo`/`eval`: a benchmark against a stub measures the
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import re
 import sys
@@ -701,12 +702,16 @@ def _read_source_names(text: str) -> List[str]:
     return sorted(set(names))
 
 
-def _campaign_keys() -> Iterable[str]:
+def _campaign_keys(branch_text: Optional[str] = None) -> Iterable[str]:
     """`Campaign.to_dict()`'s keys plus the nine the campaign branch assigns.
 
     Constructing a `Campaign` needs twelve arguments, and a builder that guessed them would check the guess
     (boundary 427). So this reads the two places that decide the keys instead: the class's own return literal and
     the `payload["..."] = ` assignments inside `if args.campaign:` (boundary 428).
+
+    Round 183 (item 168): `payload_writer_problems(source=...)` hands its text here, so a caller who checks a source
+    has *both* readers of that file look at it. `campaign.py` is a different file than the one the caller passed, and
+    it is still parsed from disk -- the parameter never claimed to be it (boundary 434).
     """
     class_text = _read_source("campaign.py")
     start = class_text.index("\nclass Campaign:")
@@ -715,7 +720,12 @@ def _campaign_keys() -> Iterable[str]:
     literal = literal[literal.index("return {"):]
     literal = literal[: literal.index("\n        }\n") + 1]
     class_keys = set(re.findall(r'\n {12}"([a-z_0-9]+)":', literal))
-    branch = _read_source("cli.py")
+    if branch_text is None:
+        branch = _read_source("cli.py")
+    else:
+        # A caller may hand raw file bytes, and this file is CRLF on disk (round 179): the reader normalises, so the
+        # check does not depend on how the caller read the file (boundary 435).
+        branch = branch_text.replace("\r\n", "\n")
     branch = branch[branch.index("    if args.campaign:"):]
     branch = branch[: branch.index("\n        return gate_code\n")]
     return class_keys | set(re.findall(r'\n\s+payload\["([a-z_0-9]+)"\] = ', branch))
@@ -727,12 +737,25 @@ def _campaign_keys() -> Iterable[str]:
 PAYLOAD_SOURCE_FILES: Tuple[str, ...] = ("cli.py", "campaign.py")
 
 
-PAYLOAD_BUILDERS: Dict[str, Callable[[], Iterable[str]]] = {
+PAYLOAD_BUILDERS: Dict[str, Callable[..., Iterable[str]]] = {
     "--sensitivity": _sensitivity_keys,
     "evaluate": _evaluate_keys,
     "dataset --summary-out": _dataset_summary_keys,
     "--campaign": _campaign_keys,
 }
+
+
+def _builder_keys(builder: Callable[..., Iterable[str]], text: Optional[str]) -> Iterable[str]:
+    """Round 183 (item 168): a builder that parses source gets the text the inventory was handed.
+
+    The three class/function builders take no argument -- they build the object, which is the whole point of round
+    178 -- so the signature decides who gets the text, not a guess about who reads files. Before this, `source=...`
+    reached the inventory half of the check and left the campaign half reading the disk, so a caller checking a
+    source was trusting a check that had only half looked at it (boundary 434).
+    """
+    if text is not None and inspect.signature(builder).parameters:
+        return builder(text)
+    return builder()
 
 
 def _wrap_items(items: Sequence[str], width: int = 96) -> List[str]:
@@ -846,6 +869,8 @@ def format_payload_writers() -> str:
         lines.append("file, so a source that stops being readable is a finding here instead of a traceback about")
         lines.append("a payload shape (boundary 431). It cannot see a source disappearing before this module")
         lines.append("imports: `cli.py` imports `campaign.py` at startup, and that failure comes first (boundary 432).")
+        lines.append("Every reader of src/brian/cli.py is handed one text, so a caller that checks a source has all")
+        lines.append("of that source checked, not half of it (boundary 434).")
     lines.append("")
     lines.append("A command that starts or stops writing a payload fails tests/test_payload_inventory.py until this")
     lines.append("table and its count move together (boundary 392).")
@@ -938,7 +963,7 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     for command, builder in sorted(PAYLOAD_BUILDERS.items()):
         declared = set(PAYLOAD_KEYS.get(command, ()))
         try:
-            resolved = set(builder())
+            resolved = set(_builder_keys(builder, text))
         except Exception as error:  # noqa: BLE001 - a verifier that cannot run is a finding, not a crash
             problems.append("the keys of %s cannot be read here (%s), so its declaration is unchecked"
                             % (command, error))
