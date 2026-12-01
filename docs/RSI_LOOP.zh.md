@@ -9874,6 +9874,71 @@ of that source checked, not half of it (boundary 434).
 都记得同一个细节，而他们不会。
 
 
+### 3.189 一个声明在三处生效：页面要说出它在哪儿生效，检查要找到哪儿都没生效的那个
+
+第 174–183 轮把 24 个 payload 的键都声明了，但「声明在哪里被强制」这件事只散落在几段文字里：
+
+- 三个形状**构造对象**来验证（`--sensitivity` / `evaluate` / `dataset --summary-out`，第 178 轮）；
+- 一个形状**读源码**来验证（`--campaign`，第 179 轮）；
+- 二十个形状**没有本地验证器**——它们的声明只在写出的那一刻被检查（`_write_payload(..., keys=...)`）。
+
+第三类不是「没验证」，而是「验证发生在别处」。这句话以前没有任何地方说清楚，所以一个形状即便写进声明、
+键也列对了，**只要它的写出点没有把声明交给写者**，明天有人给它加一个字段就会从这里的每一个检查里漏过去。
+第 184 轮把这三类做成页面上的一栏，并让检查去找那第四种情况。
+
+页面（`brian evolve --payload-writers` 的新段落）：
+
+```
+how each shape is verified: 3 built, 1 read, 24 enforced where the payload is written
+  built      --sensitivity, dataset --summary-out, evaluate
+  read       --campaign
+  nothing    no verifier here, so only the write site can refuse a change:
+             --audit, --backfill-claims, --backfill-walks, --backfill-walks (a dry run), --claim-round-file
+             --from-queue (a walk that measured nothing), --from-queue (a walk), --history
+             --repair-links --apply, --set-domain-limit / --set-domain-drain, --set-stream-path
+             --settle-drop, --settle-link, --settle-note, --settle-reaffirm, --settle-reanchor
+             --settle-restore, --unrecorded, --withheld, run
+A shape in none of those three places is a finding, not a gap in the wording: `--check`
+reports a declared payload whose write site does not hand its declaration to the writer
+(boundary 436). A field added to a `built` or `read` shape is found without running the
+pipeline; a field added to one of the others is found the first time that payload is written.
+```
+
+**分类由签名决定，不由清单决定。** `payload_verified_by(command)` 取 `inspect.signature(builder).parameters`：有参数的是
+「读源码」，没参数的是「构造对象」，没有 builder 的是「nothing」。写死一份名单会在下一个验证器改签名时悄悄过期——
+第 183 轮刚因为「同一个约定要在两处生效」吃过一次亏，这里就让它只有一处。
+
+**新的检查项。** `payload_enforcement(text)` 数每个声明形状在源码里被交出声明几次（`PAYLOAD_ENFORCE = re.compile(r'keys=PAYLOAD_KEYS\\["([^"]+)"\\]')`）；
+`payload_writer_problems` 对每个声明形状检查这个数，为零就报：
+
+```
+the payload of --unrecorded is declared and its write site does not hand the declaration to _write_payload,
+so nothing enforces it
+```
+
+跑一次证明（`var/prove_184.py`，只在内存里改文本）：
+
+```
+clean: []
+--unrecorded dropped at its write site -> ['the payload of --unrecorded is declared and its write site does not hand the declaration to _write_payload, so nothing enforces it']
+--audit dropped at its write site -> ['the payload of --audit is declared and its write site does not hand the declaration to _write_payload, so nothing enforces it']
+enforced: 24 of 24 declared
+```
+
+**今天 24 个形状全部有写出点**，所以这条检查是绿的；但它不是空的——把任何一处的 `keys=` 去掉，它就立刻说出是哪一个。
+
+**两个小坑，都是老坑。** 第一次跑 `--check` 报 `the page lists 24 payload writer(s) and this source has 25`：新函数的
+docstring 里写了 `` `_write_payload(..., keys=...)` ``，而清单扫描数的是包含 `_write_payload(` 的行——**散文里不许出现被计数的
+那个记号**（第 181 轮同样的坑，`var/patch_184b.py` 把 docstring 改成「把 `keys=...` 交给写者」）。第二次是 20 个名字印在
+一行里 400 多个字符，`var/patch_184c.py` 用 `_wrap_items` 折成五行（边界 420）。
+
+新增测试 `tests/test_payload_verification.py`（10 条）：页面的三段带计数；分类来自签名（`--campaign` 是 read、`evaluate` 是
+built、`--withheld` 是 nothing）；把验证器换成不带参数的，页面立刻把它从 read 移到 built；今天 24 个形状全部被强制且各一处；
+把 `--unrecorded` 的 `keys=` 换成 `None` 后**恰好**报那一条；真源码无问题；一段没有任何写出点的源码会为每个声明形状各报一条。
+
+**边界 436**：一个声明的验证有三处（构造对象、读源码、写出时交声明），页面必须说出某一形状在哪一处生效；三处都不生效的
+形状不是措辞问题，是下一个字段会漏过去的地方——检查必须能把它指出来，而不是靠读者自己把三类数相加。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -10557,4 +10622,6 @@ missing for the next level
 
 168. ✅ 让 `payload_writer_problems(source=...)` 对两个读者都生效（第 183 轮）。`_campaign_keys(branch_text=None)` 收下调用者的文本，`_builder_keys(builder, text)` 按签名决定谁拿文本（构造型验证器不拿，读文件的拿），读者自己归一化 `\r\n`；页面写「每个读者拿到的是同一份文本」，`prove_183` 证明一份被改过的源码现在会报出分支里的 ghost 键（改动前它报平安）。
 
-169. 让 `--payload-writers` 页面把「哪些形状是靠构造对象验证的、哪些是靠读源码验证的」做成一条可检查的列，并让 `--check` 报出「一个形状声明了但既没有 builder 也没有 reader」的情况：今天这种形状只在页面文字里被提到，检查发现不了它其实没人验证。
+169. ✅ 把「每个形状靠什么验证」做成页面上的一栏，并让 `--check` 报出「声明了但三处都没有生效」的形状（第 184 轮）。新增 `payload_verified_by(command)`（`built` / `read` / `nothing`，由 `inspect.signature` 决定，不写死名单）与 `payload_enforcement(text)`（数每个声明形状在源码里被交出声明几次），页面多一段「3 built / 1 read / 24 enforced where the payload is written」，`--check` 对 `enforced == 0` 的形状报「已声明、写出点没有交出声明，所以没有东西强制它」；今天 24 个形状全部被强制，去掉任意一处的 `keys=` 就立刻指出来。
+
+170. 让这 24 行自己带上「靠什么验证」——在 `--payload-writers` 的每一行 `payload` 列后加上 `(built)` / `(read)` / `(write)`，并让 `--check` 验证每一行恰好有一个标记；现在这个事实只在表下面的一段话里，读者要把两半对起来才知道某一行靠什么（边界 381 的形状：改变一行怎么读的事实应该长在那一行上）。

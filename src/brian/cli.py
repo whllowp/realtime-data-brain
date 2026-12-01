@@ -737,12 +737,45 @@ def _campaign_keys(branch_text: Optional[str] = None) -> Iterable[str]:
 PAYLOAD_SOURCE_FILES: Tuple[str, ...] = ("cli.py", "campaign.py")
 
 
+# The token a write site uses to hand a declared shape its declaration. Kept as a pattern so the scan and the
+# prose below cannot disagree about what "enforced" means (boundary 436).
+PAYLOAD_ENFORCE = re.compile(r'keys=PAYLOAD_KEYS\["([^"]+)"\]')
+
+
 PAYLOAD_BUILDERS: Dict[str, Callable[..., Iterable[str]]] = {
     "--sensitivity": _sensitivity_keys,
     "evaluate": _evaluate_keys,
     "dataset --summary-out": _dataset_summary_keys,
     "--campaign": _campaign_keys,
 }
+
+
+def payload_verified_by(command: str) -> str:
+    """Round 184 (item 169): how a declared shape's keys are checked at check time.
+
+    `built` means the verifier constructs the object (round 178), `read` means it parses the source that decides the
+    keys (round 179), and `nothing` means no verifier exists -- the declaration is only enforced where the payload is
+    written, which is a real place but not one this check can see from here (boundary 436). The classification comes
+    from the verifier's own signature, so moving a verifier from one kind to the other cannot leave the page stale.
+    """
+    builder = PAYLOAD_BUILDERS.get(command)
+    if builder is None:
+        return "nothing"
+    return "read" if inspect.signature(builder).parameters else "built"
+
+
+def payload_enforcement(text: str) -> Dict[str, int]:
+    """Round 184 (item 169): how many write sites hand a declared shape its declaration.
+
+    The declaration is enforced where the payload is built: the writer is handed it as `keys=...`. A
+    declared shape whose
+    write site does not pass the declaration is declared and never enforced, which is a finding rather than a style
+    question (boundary 436).
+    """
+    counts: Dict[str, int] = {}
+    for name in PAYLOAD_ENFORCE.findall(text):
+        counts[name] = counts.get(name, 0) + 1
+    return counts
 
 
 def _builder_keys(builder: Callable[..., Iterable[str]], text: Optional[str]) -> Iterable[str]:
@@ -869,6 +902,24 @@ def format_payload_writers() -> str:
         lines.append("file, so a source that stops being readable is a finding here instead of a traceback about")
         lines.append("a payload shape (boundary 431). It cannot see a source disappearing before this module")
         lines.append("imports: `cli.py` imports `campaign.py` at startup, and that failure comes first (boundary 432).")
+        built = sorted(name for name in PAYLOAD_KEYS if payload_verified_by(name) == "built")
+        read = sorted(name for name in PAYLOAD_KEYS if payload_verified_by(name) == "read")
+        nothing = sorted(name for name in PAYLOAD_KEYS if payload_verified_by(name) == "nothing")
+        enforced = payload_enforcement(_read_source("cli.py"))
+        lines.append("how each shape is verified: %d built, %d read, %d enforced where the payload is written"
+                     % (len(built), len(read), len([name for name in PAYLOAD_KEYS if enforced.get(name)])))
+        lines.append("  built      %s" % ", ".join(built))
+        lines.append("  read       %s" % ", ".join(read))
+        if nothing:
+            lines.append("  nothing    no verifier here, so only the write site can refuse a change:")
+            for chunk in _wrap_items(nothing):
+                lines.append("             " + chunk)
+        else:
+            lines.append("  nothing    (none): every declared shape has a verifier here")
+        lines.append("A shape in none of those three places is a finding, not a gap in the wording: `--check`")
+        lines.append("reports a declared payload whose write site does not hand its declaration to the writer")
+        lines.append("(boundary 436). A field added to a `built` or `read` shape is found without running the")
+        lines.append("pipeline; a field added to one of the others is found the first time that payload is written.")
         lines.append("Every reader of src/brian/cli.py is handed one text, so a caller that checks a source has all")
         lines.append("of that source checked, not half of it (boundary 434).")
     lines.append("")
@@ -974,6 +1025,14 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
         if declared - resolved:
             problems.append("the declaration of %s lists the key(s) %s and no source here has them"
                             % (command, ", ".join(sorted(declared - resolved))))
+    # Round 184 (item 169): a declared shape whose write site does not pass the declaration is declared and never
+    # enforced. The page lists which shapes are built, read, or neither; this is the part a field added tomorrow
+    # would actually slip through (boundary 436).
+    enforced = payload_enforcement(text)
+    for command in sorted(PAYLOAD_KEYS):
+        if not enforced.get(command):
+            problems.append("the payload of %s is declared and its write site does not hand the declaration to"
+                            " _write_payload, so nothing enforces it" % command)
     for command in sorted(PAYLOAD_BUILDERS):
         if command not in PAYLOAD_KEYS:
             problems.append("%s has a builder and no declared shape, so nothing compares them" % command)
