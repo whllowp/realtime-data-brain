@@ -891,14 +891,28 @@ def _read_header_kinds(text: str) -> List[str]:
     return sorted(kinds)
 
 
-def payload_header_problems(text: str) -> List[str]:
-    """Round 189 (item 174): a head the source uses and the reader does not know is a hole in every chain it holds."""
+def payload_header_problems(text: str, label: str = "src/brian/cli.py") -> List[str]:
+    """Round 189 (item 174): a head the source uses and the reader does not know is a hole in every chain it holds.
+
+    Round 190 (item 175): the label is part of the finding, because this check now runs over every parsed source --
+    a hole in `campaign.py` was invisible while the message could only be about `cli.py` (boundary 445)."""
     try:
         kinds = payload_header_kinds(text)
     except SyntaxError as error:
-        return ["the source cannot be parsed here (%s), so the compound heads it uses are unchecked" % error]
-    return ["the source uses the compound head %r and the chain reader does not know it, so a hand-over inside it "
-            "loses the branch that holds it" % name for name in kinds if name not in PAYLOAD_BRANCH_HEADS]
+        return ["%s cannot be parsed here (%s), so the compound heads it uses are unchecked" % (label, error)]
+    return ["%s uses the compound head %r and the chain reader does not know it, so a hand-over inside it "
+            "loses the branch that holds it" % (label, name) for name in kinds if name not in PAYLOAD_BRANCH_HEADS]
+
+
+def payload_source_heads() -> List[Tuple[str, List[str]]]:
+    """Round 190 (item 175): each parsed source and the compound heads it really uses -- what the page prints."""
+    heads: List[Tuple[str, List[str]]] = []
+    for name in PAYLOAD_SOURCE_FILES:
+        try:
+            heads.append(("src/brian/" + name, payload_header_kinds(_read_source(name))))
+        except (OSError, SyntaxError):
+            heads.append(("src/brian/" + name, []))
+    return heads
 
 
 def payload_attribute(command: str) -> str:
@@ -1207,21 +1221,27 @@ def format_payload_writers() -> str:
         lines.append("wrapped over several lines is still one branch (boundary 441). A hand-over no branch of its")
         lines.append("own command reaches is")
         lines.append("another command's write site with a declaration pinned on it (boundary 439).")
-        lines.append("%d shape(s) are written where no single branch names them, and each says why:"
-                     % len(PAYLOAD_ENFORCE_ELSEWHERE))
+        lines.append("%d of the %d declared shape(s) are written where no single branch names them, and each says"
+                     % (len(PAYLOAD_ENFORCE_ELSEWHERE), len(PAYLOAD_KEYS)))
+        lines.append("why. A command added here is a new row on this list, so the exception table cannot grow quietly")
         for command, reason in sorted(PAYLOAD_ENFORCE_ELSEWHERE.items()):
             lines.append("  %-44s %s" % (command, reason))
         lines.append("`--check` reports an exception that has become stale, and one recorded for a shape with no")
         lines.append("write site at all (boundary 440).")
         # Round 189 (item 174): the vocabulary the chain reader knows, and the heads this source really uses.
-        used = payload_header_kinds(_read_source("cli.py"))
+        # Round 190 (item 175): every parsed source, not only the one this page is about -- `campaign.py` decides a
+        # payload's keys too, and a head this reader does not know was a hole nobody looked at (boundary 445).
         lines.append("a branch is any compound head this reader knows, and it records one per head on the path:")
         for chunk in _wrap_items(list(PAYLOAD_BRANCH_HEADS)):
             lines.append("  " + chunk)
-        lines.append("`--check` compares that list with the heads this source uses (%d here: %s). A head the source"
-                     % (len(used), ", ".join(used)))
-        lines.append("uses and the list lacks drops the branch that holds its hand-overs, so it is a finding; a head")
-        lines.append("only in this list is the reader's vocabulary, not a claim about the file (boundary 443).")
+        heads = payload_source_heads()
+        lines.append("`--check` compares that list with the heads each parsed source uses (%d source file(s)):"
+                     % len(heads))
+        for label, used in heads:
+            lines.append("  %-22s %-46s (%d)" % (label, ", ".join(used) or "(unreadable)", len(used)))
+        lines.append("A head the source uses and the list lacks drops the branch that holds its hand-overs, so it")
+        lines.append("is a finding, named with the file it was found in; a head only in this list is the reader's")
+        lines.append("vocabulary, not a claim about the file (boundary 443).")
         lines.append("Every reader of src/brian/cli.py is handed one text, so a caller that checks a source has all")
         lines.append("of that source checked, not half of it (boundary 434).")
     lines.append("")
@@ -1353,6 +1373,16 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # vocabulary is compared with the compound statements this source actually uses (boundary 443).
     try:
         problems.extend(payload_header_problems(text))
+        # Round 190 (item 175): the other parsed sources are checked too. `campaign.py` decides the campaign payload's
+        # keys, and a compound head this reader does not know is a hole there exactly as it is here (boundary 445).
+        for name in PAYLOAD_SOURCE_FILES:
+            if name == "cli.py":
+                continue  # checked above, on the text the caller handed over rather than the one on disk
+            try:
+                other = _read_source(name)
+            except OSError:
+                continue  # the readability loop above already reported it
+            problems.extend(payload_header_problems(other, "src/brian/" + name))
     except RecursionError as error:  # pragma: no cover - a source this deep is not this module
         problems.append("the source cannot be walked here (%s), so its compound heads are unchecked" % error)
     for command in sorted(PAYLOAD_BUILDERS):

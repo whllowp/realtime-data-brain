@@ -118,7 +118,10 @@ def test_the_attribute_comes_from_the_command_name():
 def test_the_page_lists_the_shapes_written_where_no_branch_names_them():
     page = cli.format_payload_writers()
 
-    assert "%d shape(s) are written where no single branch names them" % len(cli.PAYLOAD_ENFORCE_ELSEWHERE) in page
+    # Round 190 (item 175): the count became a share -- "6 of the 24 declared shape(s)" says how much room is left,
+    # which six alone does not (boundary 446).
+    assert ("%d of the %d declared shape(s) are written where no single branch names them"
+            % (len(cli.PAYLOAD_ENFORCE_ELSEWHERE), len(cli.PAYLOAD_KEYS))) in page
     for command, reason in cli.PAYLOAD_ENFORCE_ELSEWHERE.items():
         assert command in page
         assert reason in page
@@ -267,5 +270,8 @@ def test_the_page_names_the_heads_it_knows_and_the_ones_in_use():
 
     assert "a branch is any compound head this reader knows" in page
     assert "async with" in page
-    used = cli.payload_header_kinds(cli._read_source("cli.py"))
-    assert "(%d here: %s)" % (len(used), ", ".join(used)) in page
+    # Round 190 (item 175): the page now prints one line per parsed source, because the check reads two of them
+    # (boundary 445), so "this source uses" became a table of files.
+    for label, used in cli.payload_source_heads():
+        assert label in page
+        assert "(%d)" % len(used) in page

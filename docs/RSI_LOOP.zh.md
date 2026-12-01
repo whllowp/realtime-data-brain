@@ -10220,6 +10220,52 @@ with 夹在中间    改动前 chain: ['args.audit']        改动后 chain: ['w
 断言；只有"文件用了而词表没有"才是缺口，因为那会让某个结构失去它的出处。
 **边界 444**：整文件读取的缓存必须以文本为键。按身份缓存，等于在回答"上一份源码"的问题。
 
+### 3.195 一张表声明了两个源文件，却只检查了一个
+
+第 189 轮把「复合头词表」和源码实际使用的头做了对账。但那次对账只读**调用者交进来的那份文本**——也就是
+`cli.py`。而页面上那张表自己声明：有两个形状的键是从**文件文本**解析出来的，来自 `PAYLOAD_SOURCE_FILES` 里的
+两个文件。
+
+`campaign.py` 决定 `--campaign` 的 59 个键。它有 3 种复合头：`for`、`if`、`try`。**没有任何检查看过它们。**
+
+## 证明（`var/prove_190.py`）
+
+把词表里的 `try` 拿掉，再看 `--check` 报什么：
+
+```
+改动前  1 条：src/brian/cli.py(其实是"the source")uses the compound head 'try' …（这里命名是从句，没文件）
+改动后  2 条：
+        src/brian/cli.py uses the compound head 'try' …
+        src/brian/campaign.py uses the compound head 'try' …
+```
+
+再把 `with` 拿掉（只有 `cli.py` 用 `with`）：**恰好 1 条**，且只说 `cli.py`。恢复词表后 `restored: True`。
+两个方向的证据都有：文件有洞要报，别的文件没有这个洞就不要多报。
+
+页面现在每个文件一行：
+
+```
+`--check` compares that list with the heads each parsed source uses (2 source file(s)):
+  src/brian/cli.py       for, if, try, with                             (4)
+  src/brian/campaign.py  for, if, try                                   (3)
+```
+
+## 「6 条例外」和「6/24」不是同一句话
+
+第 187 轮留下的例外表（`PAYLOAD_ENFORCE_ELSEWHERE`，交出点落在外包围链没有分支的子命令里）原本只印条数：
+
+```
+6 shape(s) are written where no single branch names them, and each says why:
+```
+
+条数说的是"有六条"，份额说的是"还剩多少空间"。改成 `6 of the 24 declared shape(s)`，并把下一句写成对未来的
+约束：**加进这张表的命令会变成一行，而不是悄悄多一句**——例外表最危险的生长方式是"它在长，但没人抬头"。
+
+**边界 445**：一个检查如果只读一个文件、却用"the source"这样的说法报告，它就把自己声明的其它源文件变成了
+盲区；发现必须带上文件名，否则读者无法判断该去哪看。
+**边界 446**：条数与份额是两个断言——"6 条"回答有多少，"6/24"回答还剩多少空间；只印前者，例外表可以和
+它应当约束的东西一起长大而没有任何一行数字变化。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -10918,7 +10964,13 @@ missing for the next level
      词表可以比文件宽——那是关于读者的话；只有"文件用了而词表没有"才是缺口。两次整文件读取按文本缓存
      （冷 326 ms / 同进程 36 ms），因为 `--check` 在每次 `evolve` 里都跑；边界 443/444）
 
-175. 词表对账只覆盖 `cli.py`：`PAYLOAD_SOURCE_FILES` 里的 `campaign.py` 也可能用 `for`/`try` 包住交出点，
-     而它的复合头没有进这张对账。把头部对账扩到每一个被解析的源文件、让页面说出每个文件用了哪些头；同时
-     给"交出点落在没有分支的子命令里"补一条可读统计，否则第 187 轮的例外表只会继续增长。
+175. ~~词表对账扩到每个被解析的源文件，并给例外表补一条份额~~（第 190 轮：`payload_header_problems(text,
+     label)` 带上文件名，`payload_source_heads()` 逐文件报头，`--check` 对 `PAYLOAD_SOURCE_FILES` 全体对账
+     （`campaign.py` 的 `for`/`if`/`try` 现在也被看着）；例外表从"6 条"改成"6 of the 24 declared shape(s)"，
+     并写明"再加进来就是一行"；边界 445/446）
+
+176. 交出点的归因仍然只读 `cli.py`：`payload_attribution_problems(text)` 收的是调用者交进来的那份源码，而
+     `campaign.py` 里如果哪天出现一个 `_write_payload(`，它既不在 `payload_writer_calls` 的计数里（那张表只
+     数一份文件），也不会被归因。先让"哪一份文件里有写出点"变成一张可检查的清单（今天 `campaign.py` 是 0，
+     把 0 也写下来），再让归因按文件逐份跑，最后让页面说出每份文件有几处交出点。
 
