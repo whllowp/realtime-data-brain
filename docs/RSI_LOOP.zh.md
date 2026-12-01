@@ -10893,6 +10893,60 @@ def test_a_digit_typed_into_this_sentence_is_caught(sentence_key, monkeypatch):
 才会自带用例。
 **边界 465**：篡改式用例必须先证明自己改到了东西（`doctored != clean`），否则它验证的是「未改动的代码仍然正确」。
 
+### 3.206 总结句里的每个数都要有第二个读者
+
+第 200 轮把「页面的 claims 句」和「`--check` 的总结句」对起来，但只对了一对数（`claims`/`sentences`）。总结句
+其实印了九个数，其中**六个数在页面上还有第二处**（writers、verified_shapes、source_files、mechanisms，加
+claims/sentences）。另外三处（file-level forms、named gaps、why_empty values）页面上没有对应句——所以它们只有一个
+读者这件事是**对的**，但得说出来。
+
+于是 `PAYLOAD_PAGE_CROSS` 的每一行从 `(label, pattern, keys)` 变成 `(label, 读哪句, pattern, keys)`——"check" 是
+总结句，其他值是页面句子键；同一行的读法照旧。表从 2 行变成 10 行：
+
+```
+  the page's header          header  brian payload writers: (\d+) command(s)
+  the check's writer count   check   agree: (\d+) writer(s)
+  the page's verified        verified  `--check` also verifies (\d+) of them
+  the check's verified       check     (\d+) verified shape(s)
+  the page's sources         source_files  are parsed from (\d+) source file(s)
+  the check's source files   check         (\d+) source file(s)
+  the page's mechanisms      mechanisms  (\d+) of the (\d+) mechanism(s) here
+  the check's mechanisms     check       (\d+) mechanism(s)
+```
+
+真跑（`var/prove_202.py`）：
+
+```
+page lagged   -> the page's verified sentence says 99 verified_shapes and the check's verified shapes says 6: …
+check lagged  -> the page's sources sentence says 2 source_files and the check's source files says 7: …
+no page sentence -> the page's mechanisms sentence reads the mechanisms sentence and the page prints no such sentence, …
+```
+
+**被声明为「只有一个读者」的那三个数，自己也要被检查。** 第一版只把 `PAYLOAD_PAGE_CROSS` 里出现的键当作
+「应该成对」的集合，于是把 `PAYLOAD_PAGE_CROSS_ALONE` 清空什么都不会发生——因为它盯的是`paired`，而三个孤立键
+根本不在 `paired` 里。改法是让检查从**印这些数的那段代码**里读它们：
+
+```
+def payload_check_sentence_keys(text=None):
+    body = 从源码里截出 def payload_check_sentence( 到下一个顶层 def
+    return sorted(set(re.findall(r'counts\["([a-z_]+)"\]', body)))
+```
+
+于是覆盖规则变成两个方向：总结句印的每个数，要么在 `PAYLOAD_PAGE_CROSS` 里有第二个读者，要么在
+`PAYLOAD_PAGE_CROSS_ALONE` 里被点名；而 `PAYLOAD_PAGE_CROSS_ALONE` 里的每个数，总结句必须真的印它（否则那条
+声明是空的）。清空 `ALONE` 现在会一次报出三个：
+
+```
+the check sentence prints 'file_forms' and no second sentence prints it: either pair it in PAYLOAD_PAGE_CROSS or
+declare it alone (boundary 466)
+```
+
+**为什么键表要从函数体里解析。** 手写一张「总结句印哪些数」的清单，在总结句长出一个数的那一刻就开始漂移——
+第 201 轮刚论证过「用例要从表里长出来」，这里是同一件事的另一面（边界 466）：**被检查的集合要由产生它的代码决定**。
+
+**边界 466**：一个数若不是每个读者都该看到它，就必须有人声明它只有一个读者；声明本身也要被检查，否则
+「只有一个读者」和「没人检查」在输出上长得一样。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11656,6 +11710,13 @@ missing for the next level
      （§3.205；边界 464、465）。
      有人删句子时，被抓的仍然只是那一条被测试记住的句子。
 
-187. `PAYLOAD_PAGE_CROSS` 现在只比 `claims`/`sentences` 一对，而 `--check` 的总结句还印着 writers、verified_shapes、
-     source_files、mechanisms 四个数，页面上也各有一句印着同一个数：把这四对也放进 `PAYLOAD_PAGE_CROSS`，
+187. 把 `PAYLOAD_PAGE_CROSS` 从一对扩到 `--check` 总结句里所有能在页面上找到第二处的数（writers、verified_shapes、
+     source_files、mechanisms）。
+     已完成：表从 2 行扩到 10 行，行里带上「读哪句」；总结句印的九个数里六个有两处读法、三个（file_forms、
+     named_gaps、why_empty_values）由 `PAYLOAD_PAGE_CROSS_ALONE` 声明为只有一个读者，而「总结句印哪些数」由
+     `payload_check_sentence_keys()` 从该函数自己的函数体里解析出来，两个方向都比（§3.206；边界 466）。
      让「同一数字的两种读法」覆盖总结句里所有能在页面上找到第二处的数。
+
+188. `payload_check_sentence_keys()` 从函数体里读 `counts["…"]`，但这只认得「句子由 counts 直接格式化」这一种写法：
+     如果哪天总结句改成先算一个变量再拼进去（`counted = ...; "...%d..." % counted`），解析会静默得到空列表，
+     覆盖检查就变成「什么都不用查」——让它发现「解析到的键数少于句子里的数字个数」并报错。

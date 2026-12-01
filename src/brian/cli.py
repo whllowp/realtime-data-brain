@@ -1430,41 +1430,104 @@ def payload_check_sentence(counts: Optional[Mapping[str, int]] = None) -> str:
 # Round 200 (item 185): the page and the `--check` summary print the same two numbers from two separate
 # format strings. Comparing each with its own format arguments is comparing a string with itself; comparing the
 # two readings is the only way one of them can be caught lagging (boundary 462).
-PAYLOAD_PAGE_CROSS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
-    ("the page's claims sentence", r"the page prints (\d+) number-bearing sentence\(s\), and (\d+) claim\(s\) read them",
-     ("sentences", "claims")),
-    ("the check's claims sentence", r"(\d+) claim\(s\) over (\d+) sentence\(s\)", ("claims", "sentences")),
+# Round 202 (item 187): every number the check prints that the page also prints gets a second reading, and every count
+# read from the check sentence either has a partner here or is declared alone (see PAYLOAD_PAGE_CROSS_ALONE). A row is
+# (label, which sentence to read, pattern, count keys) -- "check" is the closing summary, any other name is a page
+# sentence key.
+PAYLOAD_PAGE_CROSS: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
+    ("the page's claims sentence", "claims",
+     r"the page prints (\d+) number-bearing sentence\(s\), and (\d+) claim\(s\) read them", ("sentences", "claims")),
+    ("the check's claims sentence", "check", r"(\d+) claim\(s\) over (\d+) sentence\(s\)", ("claims", "sentences")),
+    ("the page's header", "header", r"brian payload writers: (\d+) command\(s\)", ("writers",)),
+    ("the check's writer count", "check", r"agree: (\d+) writer\(s\)", ("writers",)),
+    ("the page's verified sentence", "verified", r"`--check` also verifies (\d+) of them", ("verified_shapes",)),
+    ("the check's verified shapes", "check", r"(\d+) verified shape\(s\)", ("verified_shapes",)),
+    ("the page's sources sentence", "source_files", r"are parsed from (\d+) source file\(s\)", ("source_files",)),
+    ("the check's source files", "check", r"(\d+) source file\(s\)", ("source_files",)),
+    ("the page's mechanisms sentence", "mechanisms", r"(\d+) of the (\d+) mechanism\(s\) here",
+     ("used_mechanisms", "mechanisms")),
+    ("the check's mechanisms", "check", r"(\d+) mechanism\(s\)", ("mechanisms",)),
 )
+
+# Three numbers in the check sentence have no second reading on the page: the page prints no file-level form count, no
+# named-gap count and no why_empty value count. They are named here so the check can tell "unpaired on purpose" from
+# "nobody paired it" (boundary 466).
+PAYLOAD_PAGE_CROSS_ALONE: Tuple[str, ...] = ("file_forms", "named_gaps", "why_empty_values")
+
+
+def payload_check_sentence_keys(text: Optional[str] = None) -> List[str]:
+    """Round 202 (item 187): the counts `payload_check_sentence()` prints, read from its own body.
+
+    A hand-written list of "the numbers the summary prints" drifts the moment the summary grows one; parsing the
+    function that prints them cannot (boundary 466). The body is taken from the source text this module already holds,
+    so this costs no extra file read.
+    """
+    text = _read_source("cli.py") if text is None else text
+    start = text.find("def payload_check_sentence(")
+    if start < 0:
+        return []
+    end = text.find("\n\n\ndef ", start + 1)
+    body = text[start:] if end < 0 else text[start:end]
+    return sorted(set(re.findall(r'counts\["([a-z_]+)"\]', body)))
 
 
 def payload_page_cross_problems(counts: Optional[Mapping[str, int]] = None) -> List[str]:
-    """Round 200 (item 185): the page and the check must not disagree about the same number.
+    """Round 200 (item 185), widened in round 202 (item 187): one number, several readings, and no reader may lag.
 
-    Both sentences are built from one counts dict, by two format strings that live in different functions. When one
-    of them is edited -- a number hardcoded, a word reordered -- the other keeps printing the true value and nothing
-    notices, because each sentence is always right about its own arguments (boundary 460 in a different place). The
-    two readings are compared with each other here, and a disagreement names both so the reader can see which one
-    lagged.
+    Every sentence is built from one counts dict by its own format string, in its own function. When one is edited -- a
+    number hardcoded, a phrase reordered -- the others keep printing the true value and nothing notices, because each
+    sentence is right about its own arguments (boundary 460 in a different place). The readings of one count are
+    compared with each other here, and a disagreement or a lone reading that misses the counts names the sentence that
+    printed it (boundary 462). A count the check sentence prints with no partner on the page must be declared in
+    `PAYLOAD_PAGE_CROSS_ALONE`, or it would be the one number nobody compares (boundary 466).
     """
     counts = payload_page_counts() if counts is None else counts
-    sentences = {"the page's claims sentence": payload_page_sentences(counts).get("claims", ""),
-                 "the check's claims sentence": payload_check_sentence(counts)}
+    texts: Dict[str, str] = dict(payload_page_sentences(counts))
+    texts["check"] = payload_check_sentence(counts)
     problems: List[str] = []
-    readings: Dict[str, Dict[str, int]] = {}
-    for label, pattern, keys in PAYLOAD_PAGE_CROSS:
-        match = re.search(pattern, sentences[label])
-        if match is None:
-            problems.append("%s no longer prints both numbers, so the two readings cannot be compared "
-                            "(boundary 462)" % label)
+    readings: Dict[str, List[Tuple[str, int]]] = {}
+    paired: set = {key for label, source, pattern, keys in PAYLOAD_PAGE_CROSS if source == "check"
+                   for key in keys}
+    for label, source, pattern, keys in PAYLOAD_PAGE_CROSS:
+        text = texts.get(source)
+        if not text:
+            problems.append("%s reads the %s sentence and the page prints no such sentence, so its number is "
+                            "unchecked (boundary 462)" % (label, source))
             continue
-        readings[label] = {key: int(group) for key, group in zip(keys, match.groups())}
-    if len(readings) == 2:
-        (first_label, first), (second_label, second) = readings.items()
-        for key in sorted(set(first) & set(second)):
-            if first[key] != second[key]:
-                problems.append("%s says %d %s and %s says %d: one of the two sentences lagged behind the counts "
-                                "(boundary 462)"
-                                % (first_label, first[key], key, second_label, second[key]))
+        match = re.search(pattern, text)
+        if match is None:
+            problems.append("%s no longer prints its number, so the readings cannot be compared (boundary 462)"
+                            % label)
+            continue
+        for group, key in zip(match.groups(), keys):
+            if key not in counts:
+                problems.append("%s reads the count %r and payload_page_counts() has no such count"
+                                % (label, key))
+                continue
+            readings.setdefault(key, []).append((label, int(group)))
+    for key in sorted(readings):
+        found = readings[key]
+        values = {value for _label, value in found}
+        if len(found) >= 2 and len(values) > 1:
+            (first_label, first), (second_label, second) = found[0], found[1]
+            problems.append("%s says %d %s and %s says %d: one of the two sentences lagged behind the counts "
+                            "(boundary 462)" % (first_label, first, key, second_label, second))
+        elif len(found) == 1 and found[0][1] != counts[key]:
+            problems.append("%s says %d %s and the counts say %d (boundary 462)"
+                            % (found[0][0], found[0][1], key, counts[key]))
+    printed = payload_check_sentence_keys()
+    for key in printed:
+        if len(readings.get(key, [])) < 2 and key not in PAYLOAD_PAGE_CROSS_ALONE:
+            problems.append("the check sentence prints %r and no second sentence prints it: either pair it in "
+                            "PAYLOAD_PAGE_CROSS or declare it alone (boundary 466)" % key)
+    for key in PAYLOAD_PAGE_CROSS_ALONE:
+        if key not in printed:
+            problems.append("PAYLOAD_PAGE_CROSS_ALONE names %r and the check sentence prints no such number, so it is "
+                            "declared alone for nothing (boundary 466)" % key)
+    for key in sorted(paired):
+        if key not in printed:
+            problems.append("PAYLOAD_PAGE_CROSS pairs %r and the check sentence prints no such number (boundary 462)"
+                            % key)
     return problems
 
 
