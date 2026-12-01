@@ -136,3 +136,61 @@ def test_the_page_still_fits_the_terminal():
     long_lines = [line for line in cli.format_payload_writers().splitlines() if len(line) > 170]
 
     assert long_lines == []
+
+
+WRAPPED = '''def cmd_evolve(args):
+    if (
+        args.%s
+        and args.json_out
+    ):
+        _write_payload(args.json_out, payload, keys=PAYLOAD_KEYS["%s"])
+
+
+def main():
+    return 0
+'''
+
+
+def test_a_guard_split_across_lines_is_one_statement(one):
+    """Round 188 (item 173): before this the chain was empty and a correct site read as unattributable."""
+    one("--audit")
+    source = WRAPPED % ("audit", "--audit")
+
+    sites = cli.payload_enforcement_sites(source)
+
+    assert sites[0]["chain"] == ["( args.audit and args.json_out )"]
+    assert cli.payload_attribution_problems(source) == []
+
+
+def test_a_wrapped_guard_naming_another_command_is_a_finding(one):
+    one("--settle-drop")
+    source = WRAPPED % ("audit", "--settle-drop")
+
+    problems = cli.payload_attribution_problems(source)
+
+    assert len(problems) == 1
+    assert "may belong to another command's write site" in problems[0]
+
+
+def test_a_call_continued_onto_another_line_takes_its_branch(one):
+    """The hand-over sits deeper than the guard on screen only because the call was wrapped."""
+    one("--audit")
+    source = ('def cmd_evolve(args):\n'
+              '    if args.json_out:\n'
+              '        if args.audit:\n'
+              '            _write_payload(\n'
+              '                args.json_out,\n'
+              '                payload,\n'
+              '                keys=PAYLOAD_KEYS["--audit"],\n'
+              '            )\n')
+
+    problems = cli.payload_attribution_problems(source)
+
+    assert problems == []
+
+
+def test_the_page_says_the_chain_is_read_from_logical_statements():
+    page = cli.format_payload_writers()
+
+    assert "read from logical statements" in page
+    assert "wrapped over several lines is still one branch (boundary 441)" in page

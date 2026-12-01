@@ -10110,6 +10110,67 @@ restored, clean again: True
 上贴了一张别人的声明。
 **边界 440**：例外是一条断言，必须**两个方向都重新检查**——否则"规则不适用的地方"这张表会安静地盖住一处适用它的地方。
 
+### 3.193 守卫是一句，不是几行：链要按「逻辑语句」读
+
+第 187 轮给每条交出点补了出处：读出它外包围的 `if` 链，链里必须提到这条命令自己的 `args.<attr>`。那时链是**按物理行**
+往上走的——所以一个被 PEP8 拆成多行的守卫，在链里根本不存在。
+
+先确认它确实误报（`var/probe_188.py`，把守卫写成三行）：
+
+```
+def cmd_evolve(args):
+    if (
+        args.audit
+        and args.json_out
+    ):
+        _write_payload(args.json_out, payload, keys=PAYLOAD_KEYS["--audit"])
+```
+
+改动之前：
+
+```
+sites: [('--audit', 6)]
+chain: []
+problems: ["the declaration of --audit is handed to the writer on line 6, and no branch that reaches it names
+           audit: the hand-over may belong to another command's write site"]
+```
+
+**误报比漏报更贵。** 漏报是页面少说一件事；误报是页面指着一个**本来就写对**的写出点说它错了——而人一旦按页面的
+要求去"修"，改坏的就是原本正确的那行。所以这一项不是"再看清楚一点"，是**读的单位错了**：`if` 是一句语句，换行
+只是排版。
+
+修法：`payload_logical_statements(text)` 用 `tokenize` 切出**逻辑语句**（`(first, last, indent, text)`）。`tokenize` 正好
+知道语句在哪结束——括号里面它发 `NL`（非逻辑换行），语句结束才是 `NEWLINE`。链改成在这些语句上往上走，起点的
+缩进取**交出点所在那条语句**的缩进（不是那一行的缩进：一次被换行的 `_write_payload(...)` 调用，`keys=` 那行在屏幕
+上看着更深，那是排版）。
+
+同一个探针，改动之后：
+
+```
+sites: [('--audit', 6)]
+chain: ['( args.audit and args.json_out )']
+problems: []
+real source clean: True
+```
+
+真实源码仍然 `0 problem(s)`（写出的 24 个交出点都是单行守卫，读法变了、结论没变），`--check` 照旧
+`24 writer(s), 4 file-level form(s), 0 named gap(s), 3 why_empty value(s), 4 verified shape(s), 2 source file(s)`。
+
+新测试四条：三行守卫读成一条链且不再误报；三行守卫写的是**别的命令**仍然报（读法变了不等于护短）；一次被换行的
+`_write_payload(` 调用，`keys=` 在续行上，仍归到那个 `if args.audit:` 分支；页面说明链是"read from logical
+statements"。
+
+**一个自己踩的坑**：`tokenize` 的 `ENDMARKER` 在最后一行**之后**，第一版把它当成语句起点，`lines[first - 1]` 直接
+`IndexError`。语句的结尾只有 `NEWLINE` 说了算，`ENDMARKER` 只该用来收尾。
+
+**还没覆盖的**：读的单位现在是"逻辑语句"，但 `_enclosing_chain` 只认 `if`/`elif`。`try:`、`with:`、`for:` 包住的写出点
+不在链里——今天没有这种情况（`--check` 的 `0 problem(s)` 就是证据），但它不是被检查出来的，是没被遇到。下一项把
+这件事变成可检查的：让链认所有复合语句头，并构造一个 `with` 包住交出点的反例，先确认现在漏读。
+
+**边界 441**：一个复合语句头不管跨几行都是一个分支；按物理行读，会造出一条不存在的分支，并对正确的位置发出
+一条错误指控。
+**边界 442**：检查器的读法必须和它读的代码一样细——读的单位比结构粗，它产出的每一条发现说的都是另一个对象。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -10801,5 +10862,8 @@ missing for the next level
 
 172. ~~让 `payload_enforcement` 的计数带上出处~~（第 187 轮：`PAYLOAD_ENFORCE_ELSEWHERE`、外包围 `if` 链、
      两个方向都查的例外表；边界 439/440）
-173. 让外包围链认得多行守卫：`if (...)` 被拆成几行时链里读不到条件，一条正确归因的交出点会被误报成"无法归因"；
-     先构造一条拆成三行的守卫确认它现在确实被误报，再让读链的人跨行读到条件结束处
+173. ~~让外包围链认得多行守卫~~（第 188 轮:`payload_logical_statements` 用 `tokenize` 切逻辑语句，链按语句读；
+     边界 441/442）
+174. 让链认得所有复合语句头：`_enclosing_chain` 只认 `if`/`elif`，`try:`/`with:`/`for:` 包住的交出点不在链里。
+     今天没有这种情况，但那是没被遇到、不是被检查出来；先构造一个 `with` 包住交出点的反例确认现在漏读，
+     再让链认全部复合语句头，并把"哪些头算分支"写成一张可检查的表

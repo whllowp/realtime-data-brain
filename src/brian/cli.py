@@ -22,10 +22,12 @@ from __future__ import annotations
 import argparse
 import ast
 import inspect
+import io
 import json
 import re
 import sys
 import textwrap
+import tokenize
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 from pathlib import Path
@@ -864,26 +866,66 @@ def payload_attribute(command: str) -> str:
     return name.replace("-", "_")
 
 
-def _enclosing_chain(lines: Sequence[str], index: int) -> Tuple[List[str], Optional[str]]:
-    """The guards between a line and the top of its module, nearest first, and the function that holds it."""
-    indent = len(lines[index]) - len(lines[index].lstrip())
+def payload_logical_statements(text: str) -> List[Dict[str, Any]]:
+    """One entry per logical statement: first row, last row, indentation and the joined text (round 188).
+
+    A guard wrapped over several physical lines is one statement. Reading physical lines therefore loses it, and a
+    hand-over correctly attributed to such a branch reads as unattributable -- a false finding, which is worse than a
+    missing one because the page asks for a write site that is already right (boundary 441). `tokenize` is what knows
+    where a statement ends: inside brackets it emits NL, not NEWLINE.
+    """
+    lines = text.replace("\r\n", "\n").splitlines()
+    statements: List[Dict[str, Any]] = []
+    first: Optional[int] = None
+    last = 0
+    for token in tokenize.generate_tokens(io.StringIO("\n".join(lines)).readline):
+        if token.type in (tokenize.ENCODING, tokenize.INDENT, tokenize.DEDENT, tokenize.NL):
+            continue
+        if token.type == tokenize.ENDMARKER:
+            break
+        if first is None:
+            first = token.start[0]
+        last = max(last, token.end[0])
+        if token.type == tokenize.NEWLINE:
+            if first is not None:
+                piece = lines[first - 1:last]
+                where = lines[first - 1]
+                statements.append({"first": first, "last": last,
+                                   "indent": len(where) - len(where.lstrip()),
+                                   "text": " ".join(part.strip() for part in piece if part.strip())})
+            first = None
+            last = 0
+    return statements
+
+
+def _enclosing_chain(statements: Sequence[Mapping[str, Any]], lines: Sequence[str],
+                     index: int) -> Tuple[List[str], Optional[str]]:
+    """The guards between a hand-over and the top of its module, nearest first, and the function that holds it.
+
+    Round 188 (item 173): the walk is over logical statements, not physical lines, so a guard spread over several
+    lines is read as the one branch it is. The hand-over's own statement decides the starting indentation -- a call
+    continued onto the next line must not look like it sits deeper than the guard that holds it.
+    """
+    row = index + 1
+    holder: Optional[Mapping[str, Any]] = None
+    for statement in statements:
+        if int(statement["first"]) <= row <= int(statement["last"]):
+            holder = statement
+    indent = int(holder["indent"]) if holder is not None else len(lines[index]) - len(lines[index].lstrip())
+    start = int(holder["first"]) if holder is not None else row
     chain: List[str] = []
     function: Optional[str] = None
-    for cursor in range(index - 1, -1, -1):
-        raw = lines[cursor]
-        if not raw.strip():
+    for statement in reversed([one for one in statements if int(one["last"]) < start]):
+        if int(statement["indent"]) >= indent:
             continue
-        own = len(raw) - len(raw.lstrip())
-        if own >= indent:
-            continue
-        indent = own
-        guard = PAYLOAD_GUARD.match(raw)
+        indent = int(statement["indent"])
+        guard = PAYLOAD_GUARD.match(str(statement["text"]))
         if guard:
             chain.append(guard.group(2).strip())
             continue
-        holder = re.match(r"^(\s*)def\s+(\w+)", raw)
-        if holder:
-            function = holder.group(2)
+        holder_def = re.match(r"def\s+(\w+)", str(statement["text"]))
+        if holder_def:
+            function = holder_def.group(1)
             break
     return chain, function
 
@@ -891,10 +933,11 @@ def _enclosing_chain(lines: Sequence[str], index: int) -> Tuple[List[str], Optio
 def payload_enforcement_sites(text: str) -> List[Dict[str, Any]]:
     """Every hand-over in the source, with the branch and function that reach it (round 187)."""
     lines = text.replace("\r\n", "\n").splitlines()
+    statements = payload_logical_statements(text)
     sites: List[Dict[str, Any]] = []
     for index, line in enumerate(lines):
         for command in PAYLOAD_ENFORCE.findall(line):
-            chain, function = _enclosing_chain(lines, index)
+            chain, function = _enclosing_chain(statements, lines, index)
             sites.append({"command": command, "line": index + 1, "chain": chain, "function": function})
     return sites
 
@@ -1088,7 +1131,9 @@ def format_payload_writers() -> str:
         # branch that reaches every hand-over. A shape written where no branch names it is allowed only through the
         # exception list, and an exception is re-checked in both directions (boundaries 439/440).
         lines.append("how each word is checked: (built)/(read) against the verifier's own body, (write) against the")
-        lines.append("branch that reaches the write site -- a hand-over no branch of its own command reaches is")
+        lines.append("branch that reaches the write site, and both are read from logical statements, so a guard")
+        lines.append("wrapped over several lines is still one branch (boundary 441). A hand-over no branch of its")
+        lines.append("own command reaches is")
         lines.append("another command's write site with a declaration pinned on it (boundary 439).")
         lines.append("%d shape(s) are written where no single branch names them, and each says why:"
                      % len(PAYLOAD_ENFORCE_ELSEWHERE))
