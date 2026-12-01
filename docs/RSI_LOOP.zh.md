@@ -10398,6 +10398,63 @@ disk unchanged: True
 "规则"，只是没有对象。下一轮让 `--check` 两个方向都核：每个机制至少有一个成员，每个成员都指向一种机制，并把
 实际用到的机制数印在页面上。
 
+### 3.198 一个机制若没有成员，它是一条没有对象的规则
+
+第 192 轮让六个例外各认领一种机制，`--check` 在写入点核对。但核对只走了一个方向：**成员 → 机制**。
+反方向的空洞没人看——`PAYLOAD_MECHANISMS` 里若有一种机制不再被任何例外认领，那句话仍然挂在页面上、
+仍然参与"每个例外都有机制"的检查，只是它现在什么都没解释：
+
+```
+the mechanism 'walk' is named in PAYLOAD_MECHANISMS and no exception claims it, so it explains nothing (boundary 451)
+```
+
+这就是第 190 轮给"例外份额"做过的事，在机制表上重来一遍：**一个集合的两个方向都要核，只核一边等于只核一半**
+（第 440 轮的教训在另一张表上重现）。
+
+**一张表，两个读者。** 计数放进 `payload_mechanisms_in_use() -> Dict[str, List[str]]`：按机制分组的成员名单。
+页面从这里印分组和每组的 `(N)`，`--check` 从同一份名单里找出空组——不是各写一遍 `sum(1 for …)`：
+
+```
+3 of the 3 mechanism(s) here are claimed by at least one exception; an unused one is a rule
+with no object, so `--check` reports it (boundary 451).
+  helper      (1) the write site sits inside a helper that both branches call, so its caller is not a flag
+  subcommand  (3) the write site sits in the entry point the parser dispatches, so no flag names it
+  walk        (2) the write site sits in the queue walk, whose guard is a local (`from_queued`), not a command flag
+```
+
+`--check` 的收尾行也多了一个数：`… 4 verified shape(s), 2 source file(s), 3 mechanism(s)`。**数和名单必须同时存在**：
+只印 `3 mechanism(s)` 时，读者不知道哪三个；只印分组时，"有没有第四种没人用的机制"这个问题的答案是一片沉默。
+
+**证明**（`var/prove_193.py`，只在本进程里换表）：
+
+```
+in use: {'helper': 1, 'walk': 2, 'subcommand': 3}
+clean: []
+unused mechanism: ["the mechanism 'decorator' is named in PAYLOAD_MECHANISMS and no exception claims it, so it explains nothing (boundary 451)"]
+page count line: ['3 of the 4 mechanism(s) here are claimed by at least one exception; an unused one is a rule']
+walk dropped: 4 problem(s)
+  - --from-queue (a walk that measured nothing) is excepted from the branch check and does not say which mechanism …
+  - --from-queue (a walk) is excepted from the branch check and does not say which mechanism …
+  - the mechanism 'decorator' is named in PAYLOAD_MECHANISMS and no exception claims it, …
+  - the mechanism 'walk' is named in PAYLOAD_MECHANISMS and no exception claims it, …
+disk unchanged: True
+```
+
+去掉两条 `walk` 例外后同时出现**四条**问题：两条形状失去机制，两种机制失去成员。一个改动，两处同时变红——
+这正是"两个方向"应该有的样子；如果只核一边，删掉那两条例外后只会报两条，而 `walk` 那句规则会安静地留下。
+
+**一个测试写错的教训**：`payload_mechanisms_in_use()` 返回的成员是**排序后**的，而 `--from-queue (a walk that
+measured nothing)` 与 `--from-queue (a walk)` 的排序与直觉相反（较长的名字先比较到 `' '` 之后的差异），
+我第一次按"直觉顺序"写断言，红了。排序是页面的稳定性保证，断言要按排序写、不按书写顺序写。
+
+**边界 451**：一条规则若没有被任何对象认领，它就不是一条检查，而是一句口号；`PAYLOAD_MECHANISMS` 这种
+"给例外分类"的表，两个方向都要核——每个成员指向一种机制，每种机制至少有一个成员。
+
+**下一项（写进 §6）**：整张清单页目前只有文本形式，脚本要读它就得到 `--check` 的散文里做字符串匹配。
+下一轮给 `--payload-writers` 一个 `--json-out`：行（命令、种类、键、验证词）、计数（写出者、文件名、机制数、
+例外份额）和 `why_empty` 词表都进 payload，并让 `--check` 核对 payload 里的数与页面印出的数一致
+（第 388 轮的规则：payload 必须能逐字重建页面的句子）。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11109,5 +11166,9 @@ missing for the next level
      `payload_exception_problems()` 在写入点核对函数名、链上的 `from_queued` 与 `set_defaults(func=…)` 派发表；
      顺带修掉注释被粘进下一条语句、导致 `function` 为 `None` 的缺陷；页面按机制分组；边界 449/450）
 
-178. `PAYLOAD_MECHANISMS` 里的机制若不再有任何成员，那句话仍是一条没有对象的规则：让 `--check` 两个方向都核
-     （每个机制至少一个成员、每个成员指向一种机制），并把实际用到的机制数印在页面上。
+178. ~~机制表两个方向都核~~（第 193 轮：`payload_mechanisms_in_use()` 一份名单给页面和检查共用；没有成员
+     的机制由 `--check` 报为 `explains nothing (boundary 451)`；页面印 `N of M mechanism(s)` 与每组 `(N)`；
+     `--check` 收尾多一个 `%d mechanism(s)`；证明里删两条例外同时出现四条问题）
+
+179. 整张清单页只有文本形式，脚本只能对 `--check` 的散文做字符串匹配：给 `--payload-writers` 一个 `--json-out`
+     （行、计数、`why_empty` 词表都进 payload），并让 `--check` 核对 payload 里的数与页面印出的数一致。

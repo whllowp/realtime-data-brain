@@ -943,6 +943,17 @@ def _dispatched(text: str, function: str) -> bool:
     return re.search(r"set_defaults\(func=%s\b" % re.escape(function), text) is not None
 
 
+def payload_mechanisms_in_use() -> Dict[str, List[str]]:
+    """Round 193 (item 178): which mechanism each excepted shape claims, grouped. A mechanism with no members is a
+    rule with no object, so this is the table the page prints and the check tests, in both directions."""
+    grouped: Dict[str, List[str]] = {kind: [] for kind in PAYLOAD_MECHANISMS}
+    for command in sorted(PAYLOAD_ENFORCE_ELSEWHERE):
+        kind = PAYLOAD_EXCEPTION_KINDS.get(command)
+        if kind in grouped:
+            grouped[kind].append(command)
+    return grouped
+
+
 def payload_exception_problems(text: Optional[str] = None) -> List[str]:
     """Round 192 (item 177): an exception names a mechanism, and the write site must really be where it says.
 
@@ -981,6 +992,10 @@ def payload_exception_problems(text: Optional[str] = None) -> List[str]:
         elif kind == "walk" and not any("from_queued" in part for part in chain):
             problems.append("the exception for %s says the queue walk writes it, and its chain is %r"
                             % (command, chain))
+    for kind, members in sorted(payload_mechanisms_in_use().items()):
+        if not members:
+            problems.append("the mechanism %r is named in PAYLOAD_MECHANISMS and no exception claims it, so it "
+                            "explains nothing (boundary 451)" % kind)
     for command in sorted(PAYLOAD_EXCEPTION_KINDS):
         if command not in PAYLOAD_ENFORCE_ELSEWHERE:
             problems.append("%s names a mechanism and is not excepted from the branch check, so its mechanism "
@@ -1308,12 +1323,16 @@ def format_payload_writers() -> str:
                      % (len(PAYLOAD_ENFORCE_ELSEWHERE), len(PAYLOAD_KEYS)))
         lines.append("by the mechanism that keeps it out of the chain, and `--check` confirms the write site is where")
         lines.append("the mechanism says it is (boundary 450):")
+        mechanisms = payload_mechanisms_in_use()
+        used = sum(1 for members in mechanisms.values() if members)
+        lines.append("%d of the %d mechanism(s) here are claimed by at least one exception; an unused one is a rule"
+                     % (used, len(PAYLOAD_MECHANISMS)))
+        lines.append("with no object, so `--check` reports it (boundary 451).")
         for kind in sorted(PAYLOAD_MECHANISMS):
-            members = sorted(command for command in PAYLOAD_ENFORCE_ELSEWHERE
-                             if PAYLOAD_EXCEPTION_KINDS.get(command) == kind)
+            members = mechanisms[kind]
             if not members:
                 continue
-            lines.append("  %-11s %s" % (kind, PAYLOAD_MECHANISMS[kind]))
+            lines.append("  %-11s (%d) %s" % (kind, len(members), PAYLOAD_MECHANISMS[kind]))
             for command in members:
                 lines.append("    %-44s %s" % (command, PAYLOAD_ENFORCE_ELSEWHERE[command]))
         lines.append("A command added here is a new row on this list, so the exception table cannot grow quietly.")
@@ -3537,9 +3556,11 @@ def cmd_evolve(args: argparse.Namespace, settings: Settings) -> int:
                        % len(problems))
                 return 2
             _print("checked           the page and the source agree: %d writer(s), %d file-level form(s), "
-                   "%d named gap(s), %d why_empty value(s), %d verified shape(s), %d source file(s)"
+                   "%d named gap(s), %d why_empty value(s), %d verified shape(s), %d source file(s), "
+                   "%d mechanism(s)"
                    % (len(PAYLOAD_WRITERS), len(PAYLOAD_BATCH_FORMS), len(PAYLOAD_NONE),
-                      len(WHY_EMPTY_REASONS), len(PAYLOAD_BUILDERS), len(PAYLOAD_SOURCE_FILES)))
+                      len(WHY_EMPTY_REASONS), len(PAYLOAD_BUILDERS), len(PAYLOAD_SOURCE_FILES),
+                      len(PAYLOAD_MECHANISMS)))
             return 0
         _print(format_payload_writers())
         return 0
