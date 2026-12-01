@@ -10858,6 +10858,41 @@ counts」，而真正的输入是源码里的字符串——检查读的是**文
 **边界 463**：一条分支只有在「有调用者确实到不了」被证明之后才算不可达；写进格式串的字面量是可到达的输入，
 而推理常规路径永远得不出这个结论。
 
+### 3.205 一条 claim 一条用例：让用例从表里长出来
+
+第 200 轮恢复了「句子印的数 vs counts」的逐组比对之后，只有**一条**测试碰到它——`declared` 那句。也就是说，
+这项检查对另外九句是否有效，全靠我读过一遍源码。下一个删句子的人，能抓住他的仍然只有那一条被测试记住的句子。
+
+改法：用例从表里长出来。
+
+```
+@pytest.mark.parametrize("sentence_key", [row[1] for row in cli.PAYLOAD_PAGE_CLAIMS])
+def test_a_digit_typed_into_this_sentence_is_caught(sentence_key, monkeypatch):
+    counts = _counts_for(sentence_key)
+    label, _key, pattern, _keys = _claim(sentence_key)
+    clean = cli.payload_page_sentences(counts)[sentence_key]
+    match = re.search(pattern, clean)
+    wrong = str(int(match.group(1)) + 7)
+    doctored = clean[:match.start(1)] + wrong + clean[match.end(1):]
+    assert doctored != clean          # 没有改到东西的"篡改"会因为错误的原因通过
+    ...
+    -> prints <label> as <wrong>
+```
+
+十句 → 十条用例；往 `PAYLOAD_PAGE_CLAIMS` 里加一条，就**自动**多一条用例。这才是「检查覆盖整页」该有的形状：
+覆盖率不是一段说明，是参数列表。
+
+**两件配套的小事。**
+一是 `undeclared` 那句只在有未声明行时才印，所以这条用例的 counts 得自己造一行（`writers+2, undeclared=2`），
+否则 `payload_page_sentences()` 里根本没有这句，`re.search` 会拿到 `None`。
+二是**篡改必须真的改到东西**：第 192 轮的证明脚本曾因为替换串和真实签名对不上，"改"了一遍什么都没改，然后报告
+一切正常。这条用例里对应的一行是 `assert doctored != clean`——**测试也会因为同样的理由假通过**，所以它需要
+第 192 轮的那条教训。
+
+**边界 464**：一项检查若只有一条手写用例，它覆盖的就是那条用例点名的句子；用例要从被检查的表里生成，新成员
+才会自带用例。
+**边界 465**：篡改式用例必须先证明自己改到了东西（`doctored != clean`），否则它验证的是「未改动的代码仍然正确」。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11614,6 +11649,13 @@ missing for the next level
      第 199 轮删错的「句子印的数 vs counts」逐组比对——写进格式串的字面量让它可达（§3.204；边界 462、463）。
      另一句没跟上时，指出是哪一句落后了（而不是让两个数字各自漂移）。
 
-186. 恢复后的逐组比对现在抓得到「写死的字面量」，但只有一条测试碰到它（`declared` 那句）：让这项检查对**每一条**
-     claim 都各有一条「把它换成字面量就会报错」的测试，或者让它在一条合成页面上一次扫完所有句子，否则下一次
+186. 恢复后的逐组比对只有一条测试碰到它（`declared` 那句）：让用例从 `PAYLOAD_PAGE_CLAIMS` 里长出来，每条 claim
+     一条「把它换成字面量就会报错」的用例。
+     已完成：`tests/test_payload_claim_literals.py` 用 `parametrize` 遍历 claim 表的十行，逐句篡改第一个数字并
+     断言报错点名该句；`undeclared` 那句自带一份含未声明行的 counts；每条篡改都先断言 `doctored != clean`
+     （§3.205；边界 464、465）。
      有人删句子时，被抓的仍然只是那一条被测试记住的句子。
+
+187. `PAYLOAD_PAGE_CROSS` 现在只比 `claims`/`sentences` 一对，而 `--check` 的总结句还印着 writers、verified_shapes、
+     source_files、mechanisms 四个数，页面上也各有一句印着同一个数：把这四对也放进 `PAYLOAD_PAGE_CROSS`，
+     让「同一数字的两种读法」覆盖总结句里所有能在页面上找到第二处的数。
