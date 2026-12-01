@@ -10455,6 +10455,72 @@ measured nothing)` 与 `--from-queue (a walk)` 的排序与直觉相反（较长
 例外份额）和 `why_empty` 词表都进 payload，并让 `--check` 核对 payload 里的数与页面印出的数一致
 （第 388 轮的规则：payload 必须能逐字重建页面的句子）。
 
+### 3.199 清单页自己也交文件：25 个写出点，其中一个是这一页
+
+第 193 轮的收尾留了一个空洞：整张清单页只有**文本**。脚本想读它，只能在 `--check` 的散文里做字符串匹配；
+而这一页恰好是"哪个命令导出什么"的唯一说明——最该被脚本读的东西，只对眼睛可用。
+
+**这一页成了自己的第 25 行。** 加 `--json-out` 就要调一次 `_write_payload`，而第 163 轮定下的规则是
+"写出点按**动作**数，不按调用者数"——于是那次调用变成第 25 个写出点，清单里必须有一行描述它，否则 `--check`
+当场报 `the source src/brian/cli.py hands a payload to the writer 25 time(s) and no row of the table describes it`。
+接受这件事，比给它开例外好：这一页的 payload 现在和别的 24 个一样被核对。
+
+```
+  --payload-writers                          reports             "counts", "exceptions", "mechanisms", "rows", (built)
+                                                             "why_empty"
+```
+
+**一个数只有一处来源。** 页面上的数字原本散在各处 `len(...)` 里：标题的写出点数、`declared for N row(s)`、
+`write sites: 24 in …`、`3 built, 1 read, 20 write`、`6 of the 24 declared shape(s)`、`N of the M mechanism(s)`。
+这一轮把它们收进 `payload_page_counts()`，页面、payload 和 `--check` 的收尾行都读同一份：
+
+```
+writers 25, declared 25, file_forms 4, named_gaps 0, why_empty_values 3, verified_shapes 5,
+source_files 2, mechanisms 3, exceptions 6, built 4, read 1, write 20
+```
+
+`built + read + write == writers` 是这组数自己的不变量（第 185 轮那个分区的机器可读版本），测试直接断言它——
+而不是再数一遍表。
+
+**payload 的形状。** `payload_page_report()` 交出 `rows` / `counts` / `why_empty` / `mechanisms` / `exceptions`：
+
+```json
+{"counts": {"writers": 25, "declared": 25, "verified_shapes": 5, ...},
+ "rows": [{"command": "--audit", "kind": "reports", "declared": true,
+           "keys": [...], "payload": "", "mark": "write"}, ...],
+ "why_empty": [{"value": "no rounds", "meaning": "…"}, ...],
+ "mechanisms": {"helper": ["--unrecorded"], "subcommand": [...], "walk": [...]},
+ "exceptions": {...}}
+```
+
+它同时被登记进 `PAYLOAD_KEYS` 和 `PAYLOAD_BUILDERS`（`_payload_writers_keys()` = 构造一次再取键），
+于是它是第 **5** 个"被构造验证"的形状——不是从文本里读，而是真的建一份出来对键。
+
+**四项证明**（`var/prove_194.py`）：
+
+```
+report keys == declared keys: True
+clean payload written:     True
+extra key written:         False   payload shape … built but not declared: added_by_proof
+missing key written:       False   payload shape … declared but missing: counts
+named gaps: 0 -> 1                 （把 PAYLOAD_NONE 换成一条假命令后，页面的数跟着变）
+page back to normal: True
+```
+
+第三条与第四条是 `_write_payload(..., keys=…)` 的两个方向，和别的形状走同一条路；第五、六条说明页面上的数
+**来自表**而不是来自常量——加一个 `PAYLOAD_NONE` 成员，`named_gaps` 立刻从 0 变 1。
+
+**测试里那一串 24 全变成了 `cli.payload_page_counts()["writers"]`。** 增加一行时，7 个测试红在硬编码的
+"24 / 4"上：这正是本轮要修的病——**同一个数在页面、payload、测试里各写一遍，第一次加表就会三处不一致**。
+把它们指回 `payload_page_counts()` 之后，下一次加行只需要改表。
+
+**边界 452**：一页打印的数与交给脚本的数必须是**同一个数**——否则表一长大，两者立刻不一致，而读者无从判断
+该信哪一个。
+
+**下一项（写进 §6）**：`--check` 自己的收尾行（`25 writer(s), 4 file-level form(s), …, 3 mechanism(s)`）仍然
+只有文本形式，CI 要判断"检查有没有通过、检查了什么"仍得解析这句话。下一轮让 `--check` 也交 payload
+（`problems` 列表、`counts`、`ok`），并让一个测试从 payload 逐字重建那句收尾。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11170,5 +11236,9 @@ missing for the next level
      的机制由 `--check` 报为 `explains nothing (boundary 451)`；页面印 `N of M mechanism(s)` 与每组 `(N)`；
      `--check` 收尾多一个 `%d mechanism(s)`；证明里删两条例外同时出现四条问题）
 
-179. 整张清单页只有文本形式，脚本只能对 `--check` 的散文做字符串匹配：给 `--payload-writers` 一个 `--json-out`
-     （行、计数、`why_empty` 词表都进 payload），并让 `--check` 核对 payload 里的数与页面印出的数一致。
+179. ~~给 `--payload-writers` 一个 payload~~（第 194 轮：`payload_page_report()` / `payload_page_rows()` /
+     `payload_page_counts()`，页面、payload、`--check` 读同一份数；这一页成了清单自己的第 25 行、第 5 个
+     "被构造验证"的形状；7 个硬编码 24/4 的测试改指 `payload_page_counts()`；边界 452）
+
+180. `--check` 的收尾行（`25 writer(s), 4 file-level form(s), …, 3 mechanism(s)`）仍只有文本：让 `--check` 也交
+     payload（`problems` 列表、`counts`、`ok`），并让一个测试从 payload 逐字重建那句收尾。

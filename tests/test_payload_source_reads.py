@@ -52,4 +52,4 @@ def test_the_check_passes_on_the_real_tree(capsys):
     assert cli.main(["evolve", "--payload-writers", "--check"]) == 0
 
     printed = " ".join(capsys.readouterr().out.split())
-    assert "4 verified shape(s)" in printed
+    assert "%d verified shape(s)" % cli.payload_page_counts()["verified_shapes"] in printed

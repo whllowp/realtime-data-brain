@@ -31,7 +31,7 @@ def test_every_writer_row_has_a_declared_shape():
     rows = {name for name, _payload, _kind in cli.PAYLOAD_WRITERS}
 
     assert rows == set(cli.PAYLOAD_KEYS), sorted(rows ^ set(cli.PAYLOAD_KEYS))
-    assert len(cli.PAYLOAD_KEYS) == len(cli.PAYLOAD_WRITERS) == 24
+    assert len(cli.PAYLOAD_KEYS) == len(cli.PAYLOAD_WRITERS) == cli.payload_page_counts()["writers"] == 25
 
 
 def test_the_sensitivity_payload_is_exactly_its_declaration(tmp_path, monkeypatch):
@@ -99,4 +99,4 @@ def test_the_page_says_there_is_nothing_left_undeclared(monkeypatch, capsys):
     printed = capsys.readouterr().out
     assert "every row is declared above" in printed
     assert "the 0 row(s) not declared here" not in printed
-    assert "A payload's keys are declared for 24 row(s)" in printed
+    assert ("A payload's keys are declared for %d row(s)" % cli.payload_page_counts()["declared"]) in printed

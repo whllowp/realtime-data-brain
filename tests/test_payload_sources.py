@@ -14,7 +14,7 @@ def test_the_check_passes_on_the_real_tree_and_names_the_third_kind(capsys):
     assert cli.main(["evolve", "--payload-writers", "--check"]) == 0
 
     printed = " ".join(capsys.readouterr().out.split())
-    assert "4 verified shape(s)" in printed
+    assert "%d verified shape(s)" % cli.payload_page_counts()["verified_shapes"] in printed
 
 
 @pytest.mark.parametrize("command", sorted(cli.PAYLOAD_BUILDERS))
@@ -68,6 +68,6 @@ def test_the_page_says_which_rows_are_verified_by_building_them(capsys):
     assert cli.main(["evolve", "--payload-writers"]) == 0
 
     printed = " ".join(capsys.readouterr().out.split())
-    assert "also verifies 4 of them" in printed
+    assert "also verifies %d of them" % cli.payload_page_counts()["verified_shapes"] in printed
     for command in cli.PAYLOAD_BUILDERS:
         assert command in printed

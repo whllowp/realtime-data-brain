@@ -528,6 +528,8 @@ PAYLOAD_WRITERS: Tuple[Tuple[str, str, str], ...] = (
     ("--backfill-claims", '{"filled", "dry_run"}', "records, unless --dry-run"),
     ("--backfill-walks", '{"backfilled", "would_backfill", "dry_run"}', "records"),
     ("--backfill-walks (a dry run)", '{"backfilled": [], "would_backfill", "dry_run"}', "reports"),
+    ("--payload-writers",
+     '{"counts", "exceptions", "mechanisms", "rows", "why_empty"}', "reports"),
     ("--unrecorded", '{"rounds", "unattributed", "matters", "payable", "out_of_reach", "ceilings", "why_empty" (no rounds|all placed|none deciding), "gate"}',
      "reports"),
     ("--campaign", "the campaign report (drift, debt, queue, claims, offer)", "reports"),
@@ -565,6 +567,10 @@ PAYLOAD_NONE: Tuple[str, ...] = ()
 # disagrees with its declaration, so the column and the command cannot drift in either direction -- a row
 # naming a key nothing writes, or a command writing a key no row names (boundary 416).
 # Rows not listed here still describe their payload in prose; `format_payload_writers` says so on the page.
+# Round 194 (item 179): the page's own payload -- the shapes a script reads instead of matching prose.
+PAYLOAD_PAGE_KEYS: Tuple[str, ...] = ("counts", "exceptions", "mechanisms", "rows", "why_empty")
+
+
 PAYLOAD_KEYS: Dict[str, Tuple[str, ...]] = {
     "--audit": ("ceiling_drift", "entries", "gate", "inconsistent", "limits", "limits_text", "moved",
                 "relabelled", "retired", "rounds", "rules_hash", "settlements", "trials",
@@ -618,6 +624,7 @@ PAYLOAD_KEYS: Dict[str, Tuple[str, ...]] = {
     "evaluate": ("actions", "alert_id", "confidence", "created_at", "decision_id", "degraded", "evidence",
                  "hypotheses", "latency_ms", "lineage", "model_id", "prompt_version", "rca_id",
                  "recommendation", "root_cause", "service", "summary"),
+    "--payload-writers": PAYLOAD_PAGE_KEYS,
     "dataset --summary-out": ("answers_total", "label_sources", "n_examples", "per_question", "per_scenario",
                               "state_words", "trainable_answers_total"),
 }
@@ -651,6 +658,12 @@ def _evaluate_keys() -> Iterable[str]:
     report = RcaReport(alert_id="alert-1", decision_id="decision-1", service="svc", summary="s",
                        root_cause="r")
     return set(report.to_dict()) | {"recommendation"}
+
+
+def _payload_writers_keys() -> Iterable[str]:
+    """Round 194 (item 179): the page describing its own payload, built rather than read -- so the shape a script
+    depends on is verified like the others, and the page cannot print a key list its payload lacks."""
+    return set(payload_page_report())
 
 
 def _dataset_summary_keys() -> Iterable[str]:
@@ -750,6 +763,7 @@ PAYLOAD_BUILDERS: Dict[str, Callable[..., Iterable[str]]] = {
     "--sensitivity": _sensitivity_keys,
     "evaluate": _evaluate_keys,
     "dataset --summary-out": _dataset_summary_keys,
+    "--payload-writers": _payload_writers_keys,
     "--campaign": _campaign_keys,
 }
 
@@ -1207,9 +1221,54 @@ def _key_chunks(keys: Tuple[str, ...], width: int = 96) -> List[str]:
     return chunks
 
 
+def payload_page_rows() -> List[Dict[str, Any]]:
+    """Round 194 (item 179): one row per inventory line, in the page's order, with the word it ends in."""
+    rows: List[Dict[str, Any]] = []
+    for command, payload, kind in PAYLOAD_WRITERS:
+        declared = command in PAYLOAD_KEYS
+        rows.append({"command": command, "kind": kind, "declared": declared,
+                     "keys": list(PAYLOAD_KEYS.get(command, ())),
+                     "payload": "" if declared else payload,
+                     "mark": payload_mark(command)})
+    return rows
+
+
+def payload_page_counts() -> Dict[str, int]:
+    """The numbers the page prints, computed once: the page, its payload and `--check` read these, not three
+    separate counts of the same tables (boundary 452: a number printed on a page and a number handed to a script
+    must be the same number, or the two disagree the first time a table grows)."""
+    marks = payload_marks()
+    return {
+        "writers": len(PAYLOAD_WRITERS),
+        "declared": len(PAYLOAD_KEYS),
+        "file_forms": len(PAYLOAD_BATCH_FORMS),
+        "named_gaps": len(PAYLOAD_NONE),
+        "why_empty_values": len(WHY_EMPTY_REASONS),
+        "verified_shapes": len(PAYLOAD_BUILDERS),
+        "source_files": len(PAYLOAD_SOURCE_FILES),
+        "mechanisms": len(PAYLOAD_MECHANISMS),
+        "exceptions": len(PAYLOAD_ENFORCE_ELSEWHERE),
+        "built": len([name for name in marks.values() if name == "built"]),
+        "read": len([name for name in marks.values() if name == "read"]),
+        "write": len([name for name in marks.values() if name == "write"]),
+    }
+
+
+def payload_page_report() -> Dict[str, Any]:
+    """The whole page as data. A script should not have to match prose to find out how many shapes are declared."""
+    return {
+        "rows": payload_page_rows(),
+        "counts": payload_page_counts(),
+        "why_empty": [{"value": value, "meaning": meaning} for value, meaning in WHY_EMPTY_REASONS],
+        "mechanisms": payload_mechanisms_in_use(),
+        "exceptions": dict(sorted(PAYLOAD_ENFORCE_ELSEWHERE.items())),
+    }
+
+
 def format_payload_writers() -> str:
     """The inventory as a page: what each command exports, and what the one writer says when it cannot write."""
-    lines = ["brian payload writers: %d command(s), one writer" % len(PAYLOAD_WRITERS)]
+    page_counts = payload_page_counts()
+    lines = ["brian payload writers: %d command(s), one writer" % page_counts["writers"]]
     lines.append("")
     for command, payload, kind in PAYLOAD_WRITERS:
         # Round 174 (item 160): a declared row is rendered from the declaration, so the page cannot describe a
@@ -1257,10 +1316,10 @@ def format_payload_writers() -> str:
     # Round 176 (item 162): nineteen declared rows made this sentence 438 characters, so the names wrap
     # like a key list does -- the page is the deliverable (boundary 420).
     lines.append("A payload's keys are declared for %d row(s), and each is checked where the payload is built:"
-                 % len(PAYLOAD_KEYS))
+                 % page_counts["declared"])
     for chunk in _wrap_items(sorted(PAYLOAD_KEYS)):
         lines.append("  " + chunk)
-    undeclared = len(PAYLOAD_WRITERS) - len(PAYLOAD_KEYS)
+    undeclared = page_counts["writers"] - page_counts["declared"]
     lines.append("_write_payload refuses a payload whose keys disagree with the declaration (boundary 416).")
     if undeclared:
         lines.append("the %d row(s) not declared here describe their payload in prose, so a key can be added"
@@ -1275,7 +1334,7 @@ def format_payload_writers() -> str:
         # Round 178 (item 164): a declaration checked only when its branch runs is unchecked in CI, so three of
         # them are compared against the object that builds them (boundary 426).
         lines.append("`--check` also verifies %d of them, each against the thing that decides its keys:"
-                     % len(PAYLOAD_BUILDERS))
+                     % page_counts["verified_shapes"])
         for chunk in _wrap_items(sorted(PAYLOAD_BUILDERS)):
             lines.append("  " + chunk)
         lines.append("three are built from a class or a function; `--campaign` is read from `Campaign.to_dict()`")
@@ -1283,7 +1342,7 @@ def format_payload_writers() -> str:
         lines.append("(boundaries 426/428). A field added to any of those sources is found without running the")
         lines.append("pipeline, so a declaration whose branch no test drives is still checked.")
         lines.append("The two shapes decided by a file's text are parsed from %d source file(s):"
-                     % len(PAYLOAD_SOURCE_FILES))
+                     % page_counts["source_files"])
         for chunk in _wrap_items(["src/brian/" + name for name in PAYLOAD_SOURCE_FILES]):
             lines.append("  " + chunk)
         calls_by_file = payload_source_calls()
@@ -1296,14 +1355,13 @@ def format_payload_writers() -> str:
         lines.append("imports: `cli.py` imports `campaign.py` at startup, and that failure comes first (boundary 432).")
         # Round 185 (item 170): the word is on the row now, so this paragraph says what the words mean and how many
         # of each there are -- listing the names again would be a second copy of the table (boundary 437).
-        marks = payload_marks()
-        counts = {word: len([name for name in marks.values() if name == word]) for word in PAYLOAD_MARKS}
         enforced = payload_enforcement(_read_source("cli.py"))
         lines.append("each row ends with how its payload is verified -- %s -- and the split is %d built, %d read,"
-                     % (", ".join("(%s)" % word for word in PAYLOAD_MARKS), counts["built"], counts["read"]))
+                     % (", ".join("(%s)" % word for word in PAYLOAD_MARKS), page_counts["built"],
+                        page_counts["read"]))
         lines.append("%d write: %d of the %d declared shape(s) hand their declaration to the writer at the write"
-                     % (counts["write"], len([name for name in PAYLOAD_KEYS if enforced.get(name)]),
-                        len(PAYLOAD_KEYS)))
+                     % (page_counts["write"], len([name for name in PAYLOAD_KEYS if enforced.get(name)]),
+                        page_counts["declared"]))
         lines.append("site, which is the only place a field added to one of those shapes would be caught.")
         for word in PAYLOAD_MARKS:
             lines.append("  (%s) %s" % (word, PAYLOAD_MARK_RULES[word]))
@@ -1320,13 +1378,13 @@ def format_payload_writers() -> str:
         lines.append("own command reaches is")
         lines.append("another command's write site with a declaration pinned on it (boundary 439).")
         lines.append("%d of the %d declared shape(s) are written where no single branch names them; each is grouped"
-                     % (len(PAYLOAD_ENFORCE_ELSEWHERE), len(PAYLOAD_KEYS)))
+                     % (page_counts["exceptions"], page_counts["declared"]))
         lines.append("by the mechanism that keeps it out of the chain, and `--check` confirms the write site is where")
         lines.append("the mechanism says it is (boundary 450):")
         mechanisms = payload_mechanisms_in_use()
         used = sum(1 for members in mechanisms.values() if members)
         lines.append("%d of the %d mechanism(s) here are claimed by at least one exception; an unused one is a rule"
-                     % (used, len(PAYLOAD_MECHANISMS)))
+                     % (used, page_counts["mechanisms"]))
         lines.append("with no object, so `--check` reports it (boundary 451).")
         for kind in sorted(PAYLOAD_MECHANISMS):
             members = mechanisms[kind]
@@ -3563,6 +3621,10 @@ def cmd_evolve(args: argparse.Namespace, settings: Settings) -> int:
                       len(PAYLOAD_MECHANISMS)))
             return 0
         _print(format_payload_writers())
+        if getattr(args, "json_out", None) and not _write_payload(
+                args.json_out, payload_page_report(), recorded=False,
+                keys=PAYLOAD_KEYS["--payload-writers"]):
+            return 2
         return 0
 
     if args.history:

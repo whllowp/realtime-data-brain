@@ -66,7 +66,8 @@ def test_the_check_carries_it(monkeypatch):
 def test_the_page_says_where_the_write_sites_are():
     page = cli.format_payload_writers()
 
-    assert "write sites: 24 in src/brian/cli.py, 0 in src/brian/campaign.py" in page
+    assert ("write sites: %d in src/brian/cli.py, 0 in src/brian/campaign.py"
+            % cli.payload_page_counts()["writers"]) in page
     assert "a second file cannot start writing payloads unnoticed (boundary 447)" in page
 
 
