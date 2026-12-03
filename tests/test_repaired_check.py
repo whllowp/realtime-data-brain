@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from clock import rebase
 from brian import cli
 from brian.campaign import campaign, format_campaign
 from brian.promote import (format_promotions, load_promotions, repaired_paths, set_stream_path,
@@ -130,7 +131,7 @@ def test_an_untouched_version_records_zero_moves(tmp_path, monkeypatch, capsys):
 def test_the_table_says_the_verdict_was_taken_after_the_repair(tmp_path):
     _repaired(tmp_path)
     promotion = load_promotions(tmp_path)[0]
-    write_verification(tmp_path, promotion, {"checked_at": "2026-11-20T00:00:00+00:00", "verdict": "holds",
+    write_verification(tmp_path, promotion, {"checked_at": rebase("2026-11-20T00:00:00+00:00"), "verdict": "holds",
                                              "reason": "recall holds", "stream_path_moves": 1})
     page = _page(tmp_path)
     assert "[measured on the repaired path]" in page
@@ -139,7 +140,7 @@ def test_the_table_says_the_verdict_was_taken_after_the_repair(tmp_path):
 def test_the_campaign_counts_the_checks_taken_after_the_repair(tmp_path):
     _repaired(tmp_path)
     promotion = load_promotions(tmp_path)[0]
-    write_verification(tmp_path, promotion, {"checked_at": "2026-11-20T00:00:00+00:00", "verdict": "holds",
+    write_verification(tmp_path, promotion, {"checked_at": rebase("2026-11-20T00:00:00+00:00"), "verdict": "holds",
                                              "reason": "recall holds", "stream_path_moves": 1})
     rows = repaired_paths(tmp_path)
     assert rows and rows[0]["checks_on_repair"] == 1

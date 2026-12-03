@@ -11,6 +11,7 @@ import json
 
 import pytest
 
+from clock import rebase
 from brian.campaign import campaign, format_campaign
 from brian.evolve import EvolveRules, audit, history, previously_rejected, retire
 
@@ -123,7 +124,7 @@ def test_history_hides_a_retired_round_unless_asked(tmp_path):
 
 def test_retiring_twice_keeps_the_first_mark(tmp_path):
     name = _round_file(tmp_path, "round-20261118T012841Z.json", window=None)
-    first = retire(tmp_path, name, re_measured_as="round-20261118T020000Z.json", at="2026-11-18T03:00:00Z")
+    first = retire(tmp_path, name, re_measured_as="round-20261118T020000Z.json", at=rebase("2026-11-18T03:00:00Z"))
     ledger = tmp_path / "var" / "evolve" / "ledger.jsonl"
     after_first = ledger.read_bytes()
     second = retire(tmp_path, name, re_measured_as="round-20261118T030000Z.json")

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from clock import rebase
 from brian import cli
 from brian.evolve import replacement_links
 
@@ -52,7 +53,7 @@ def _successor(name="round-new.json", predecessor="round-old.json", family="file
 
 def test_a_link_both_ends_agree_on_is_not_a_finding():
     records = [
-        {"round": "round-old.json", "retired": {"at": "2026-11-18T07:00:00+00:00",
+        {"round": "round-old.json", "retired": {"at": rebase("2026-11-18T07:00:00+00:00"),
                                                 "re_measured_as": "round-new.json"}},
         {"round": "round-new.json", "queue": _successor()},
     ]

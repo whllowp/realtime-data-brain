@@ -9,6 +9,7 @@ and the page count.
 import inspect
 import json
 
+from clock import rebase
 from brian import cli
 from brian.campaign import campaign, format_campaign
 from brian.evolve import claim_note, claimed_rounds
@@ -17,7 +18,7 @@ CLAIMED = {
     "round": "round-out-of-reach.json",
     "stream_path": "data/smd/stream-one.json",
     "stream_path_history": [
-        {"from": "", "to": "data/smd/stream-one.json", "at": "2026-11-20T08:38:50+00:00",
+        {"from": "", "to": "data/smd/stream-one.json", "at": rebase("2026-11-20T08:38:50+00:00"),
          "geometry": "disagrees", "why": "claimed by hand"},
     ],
 }
@@ -72,8 +73,8 @@ def test_the_page_lists_the_rounds_that_rest_on_a_claim():
     # Round 155 added the chain columns: a claim recorded by hand is its own origin, with no inheritance yet.
     # Round 157 added whether the age came from a repair; a hand-recorded claim's date never did.
     assert rows == [{"round": "round-out-of-reach.json", "stream_path": "data/smd/stream-one.json",
-                     "geometry": "disagrees", "at": "2026-11-20T08:38:50+00:00",
-                     "origin": "", "since": "2026-11-20T08:38:50+00:00", "hops": 0,
+                     "geometry": "disagrees", "at": rebase("2026-11-20T08:38:50+00:00"),
+                     "origin": "", "since": rebase("2026-11-20T08:38:50+00:00"), "hops": 0,
                      "backfilled": False}]
 
 

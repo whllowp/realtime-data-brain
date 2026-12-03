@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+from clock import rebase
 from brian import cli
 from brian.campaign import Campaign, CampaignRow, format_campaign
 from brian.evolve import ceiling_shortfall, format_ceiling_shortfall
@@ -50,7 +51,7 @@ def test_the_shortfall_is_counted_per_domain():
 
 def test_a_retired_round_owes_nothing_and_a_streamless_one_is_named():
     rows = ceiling_shortfall([
-        _round("a.json", retired={"at": "2026-11-18T07:00:00+00:00", "re_measured_as": "b.json"}),
+        _round("a.json", retired={"at": rebase("2026-11-18T07:00:00+00:00"), "re_measured_as": "b.json"}),
         _round("b.json", source=None),
     ])
     by_domain = {row["domain"]: row for row in rows}

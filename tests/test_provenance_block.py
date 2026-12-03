@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from clock import rebase
 from brian import cli
 from brian.campaign import campaign, format_campaign
 from brian.evolve import repair_legacy
@@ -96,7 +97,7 @@ def _stream(root: Path, relative: str = "data/smd/stream-one.json") -> None:
 
 
 def _legacy(root: Path) -> None:
-    _round(root, RETIRED, retired={"at": "2026-11-18T07:00:00+00:00", "re_measured_as": SUCCESSOR})
+    _round(root, RETIRED, retired={"at": rebase("2026-11-18T07:00:00+00:00"), "re_measured_as": SUCCESSOR})
     _round(root, SUCCESSOR)
 
 

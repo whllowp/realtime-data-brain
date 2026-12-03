@@ -8,6 +8,7 @@ own control. A table computed over only the rounds that can be replayed must als
 """
 import json
 
+from clock import rebase
 from brian.evolve import (EvolveRules, Measurement, Verdict, _bar_ladder, decide, format_sensitivity,
                           refusal_sensitivity)
 
@@ -85,7 +86,7 @@ def _round_file(root, name, *, source="SMD", candidate=None, trial=None, stored=
             "rejected": [chosen["name"]], "applied": [], "rules_hash": "test",
             "baseline_tokens_per_report": 3356.0}
     if retired:
-        line["retired"] = {"at": "2026-11-18T10:06:00+00:00", "re_measured_as": None}
+        line["retired"] = {"at": rebase("2026-11-18T10:06:00+00:00"), "re_measured_as": None}
     with (directory / "ledger.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(line) + "\n")
     return name

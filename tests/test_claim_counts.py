@@ -8,12 +8,13 @@ population it counted (boundaries 385/386).
 
 import json
 
+from clock import rebase
 from brian import cli
 from brian.campaign import ClaimCounts, claim_counts
 from brian.evolve import EVOLVE_DIR, history
 
 STREAM = {"source": "SMD", "streams": 1, "windows": 3, "scored": 2, "anomalous": 1}
-ENTRY = {"from": "", "to": "data/smd/stream-one.json", "at": "2026-11-20T08:00:00+00:00",
+ENTRY = {"from": "", "to": "data/smd/stream-one.json", "at": rebase("2026-11-20T08:00:00+00:00"),
          "geometry": "disagrees", "why": "claimed by hand"}
 
 
@@ -38,7 +39,7 @@ def _write(root, name, *, started, entry=None, retired=None, stream_path="data/s
 
 def _plain_ledger(root):
     """One claimed row and one plain row, nothing retired: both pages count the same population."""
-    _write(root, "round-claimed.json", started="2026-11-20T08:00:00+00:00", entry=ENTRY)
+    _write(root, "round-claimed.json", started=rebase("2026-11-20T08:00:00+00:00"), entry=ENTRY)
     _write(root, "round-plain.json", started="2026-11-20T09:00:00+00:00",
            stream_path="data/smd/stream-two.json")
 
@@ -48,7 +49,7 @@ def _retirement_ledger(root):
     _write(root, "round-origin.json", started="2026-11-20T07:00:00+00:00",
            entry=dict(ENTRY, claim_origin="round-origin", claim_since=ENTRY["at"], claim_hops=0,
                       claim_since_source="derived", backfilled=True),
-           retired={"at": "2026-11-20T07:30:00+00:00", "re_measured_as": "round-claimed.json"})
+           retired={"at": rebase("2026-11-20T07:30:00+00:00"), "re_measured_as": "round-claimed.json"})
 
 
 def _claims_lines(capsys):

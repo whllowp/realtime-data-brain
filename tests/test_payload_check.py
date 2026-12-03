@@ -12,6 +12,7 @@ what the rule is for: the table moves with the calls, or the page lies (boundary
 import json
 from pathlib import Path
 
+from clock import rebase
 from brian import cli
 
 SHAPE = {"streams": 1, "windows": 3, "scored": 2, "anomalous": 1, "events": 2, "cadence_s": 300.0}
@@ -91,7 +92,7 @@ def test_a_consistent_source_reports_nothing():
 
 def test_a_dry_run_hands_over_what_it_would_backfill(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    _round(tmp_path, "round-a.json", retired={"at": "2026-11-18T04:39:39Z",
+    _round(tmp_path, "round-a.json", retired={"at": rebase("2026-11-18T04:39:39Z"),
                                               "re_measured_as": "round-x.json"})
 
     assert cli.main(["evolve", "--backfill-walks", "--dry-run", "--json-out", "dry.json"]) == 0
@@ -100,14 +101,14 @@ def test_a_dry_run_hands_over_what_it_would_backfill(tmp_path, monkeypatch):
     assert payload["backfilled"] == []
     assert payload["dry_run"] is True
     assert payload["would_backfill"] == [{"round": "round-a.json", "successor": "round-x.json",
-                                          "at": "2026-11-18T04:39:39Z"}]
+                                          "at": rebase("2026-11-18T04:39:39Z")}]
     # A preview records nothing, so a failed export must say so (boundary 395).
     assert not (tmp_path / "var" / "evolve" / "rerun_runs.json").exists()
 
 
 def test_the_walks_it_wrote_are_the_payload(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    _round(tmp_path, "round-a.json", retired={"at": "2026-11-18T04:39:39Z",
+    _round(tmp_path, "round-a.json", retired={"at": rebase("2026-11-18T04:39:39Z"),
                                               "re_measured_as": "round-x.json"})
 
     assert cli.main(["evolve", "--backfill-walks", "--json-out", "real.json"]) == 0
@@ -123,7 +124,7 @@ def test_the_walks_it_wrote_are_the_payload(tmp_path, monkeypatch):
 def test_a_run_with_nothing_to_do_hands_over_nothing(tmp_path, monkeypatch, capsys):
     """Round 142's rule: a command that recorded nothing must not pretend to hand over an empty thing."""
     monkeypatch.chdir(tmp_path)
-    _round(tmp_path, "round-a.json", retired={"at": "2026-11-18T04:39:39Z",
+    _round(tmp_path, "round-a.json", retired={"at": rebase("2026-11-18T04:39:39Z"),
                                               "re_measured_as": "round-x.json"})
     assert cli.main(["evolve", "--backfill-walks"]) == 0
 
@@ -142,10 +143,10 @@ def test_the_preview_counts_only_what_the_run_would_write(tmp_path, monkeypatch,
     preview and the run now ask one function (boundary 364).
     """
     monkeypatch.chdir(tmp_path)
-    _round(tmp_path, "round-a.json", retired={"at": "2026-11-18T04:39:39Z",
+    _round(tmp_path, "round-a.json", retired={"at": rebase("2026-11-18T04:39:39Z"),
                                               "re_measured_as": "round-x.json"})
     assert cli.main(["evolve", "--backfill-walks"]) == 0
-    _round(tmp_path, "round-b.json", retired={"at": "2026-11-18T04:44:00Z",
+    _round(tmp_path, "round-b.json", retired={"at": rebase("2026-11-18T04:44:00Z"),
                                               "re_measured_as": "round-y.json"})
 
     assert cli.main(["evolve", "--backfill-walks", "--dry-run", "--json-out", "dry.json"]) == 0

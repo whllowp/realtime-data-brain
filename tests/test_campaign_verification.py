@@ -2,6 +2,7 @@
 """Round 27 additions to the campaign tests: the report says how the in-force claims were checked."""
 from pathlib import Path
 
+from clock import rebase
 from brian.campaign import campaign, format_campaign
 from brian.evolve import EvolveRules
 from brian.promote import UNMEASURABLE, VERIFIED, apply_promotion, load_promotions, write_verification
@@ -64,7 +65,7 @@ def test_a_reverted_version_is_counted_once(tmp_path):
 
     revert_promotion(tmp_path, promotion, domain="SMD")
     write_verification(tmp_path, promotion, {"verdict": FAILED, "reason": "recall fell"},
-                       reverted_at="2026-11-18T00:27:07+00:00")
+                       reverted_at=rebase("2026-11-18T00:27:07+00:00"))
 
     assert campaign(tmp_path).reverted == 1
 

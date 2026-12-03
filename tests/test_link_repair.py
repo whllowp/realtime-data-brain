@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from clock import rebase
 from brian import cli
 from brian.evolve import (BACKFILL_KEY, backfilled_links, format_repairs, legacy_links, repair_legacy,
                           replacement_links)
@@ -47,7 +48,7 @@ def _round(root: Path, name: str, *, source="SMD", queue=None, retired=None,
 
 
 def _legacy(root: Path) -> None:
-    _round(root, RETIRED, retired={"at": "2026-11-18T07:00:00+00:00", "re_measured_as": SUCCESSOR})
+    _round(root, RETIRED, retired={"at": rebase("2026-11-18T07:00:00+00:00"), "re_measured_as": SUCCESSOR})
     _round(root, SUCCESSOR)
 
 
@@ -96,7 +97,7 @@ def test_the_plan_writes_nothing_and_says_what_it_would_write(tmp_path, monkeypa
 def test_the_repair_writes_the_other_end_and_marks_it_copied(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     _legacy(tmp_path)
-    rows = repair_legacy(tmp_path, at="2026-11-20T00:00:00Z")
+    rows = repair_legacy(tmp_path, at=rebase("2026-11-20T00:00:00Z"))
     assert rows[0]["written"] is True
     queue = _payload(tmp_path, SUCCESSOR)["queue"]
     assert queue["paid_round"] == RETIRED
@@ -104,7 +105,7 @@ def test_the_repair_writes_the_other_end_and_marks_it_copied(tmp_path, monkeypat
     # charged, and inventing one would put a guess into that table.
     assert queue["paid"] == ""
     assert queue[BACKFILL_KEY]["from"] == RETIRED
-    assert queue[BACKFILL_KEY]["at"] == "2026-11-20T00:00:00Z"
+    assert queue[BACKFILL_KEY]["at"] == rebase("2026-11-20T00:00:00Z")
     assert queue[BACKFILL_KEY]["why"]
     found = backfilled_links([{"round": SUCCESSOR, "queue": queue}])
     assert found == [SUCCESSOR]

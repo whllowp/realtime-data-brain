@@ -3,6 +3,7 @@
 the command which can explain an old decision."""
 import pytest
 
+from clock import rebase
 from brian import cli
 from brian.campaign import campaign, format_campaign
 from brian.evolve import settle_link, settle_note
@@ -25,7 +26,7 @@ def _two_decisions(root):
     store = root / "var" / "evolve" / "settlements.json"
     data = json.loads(store.read_text(encoding="utf-8"))
     data["settlements"].append({"record": "round-other.json", "successor": "round-again.json",
-                                "at": "2026-11-19T21:00:00+00:00", "why": ""})
+                                "at": rebase("2026-11-19T21:00:00+00:00"), "why": ""})
     store.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 

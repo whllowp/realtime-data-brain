@@ -60,13 +60,39 @@ class FixedDatetime(datetime, metaclass=_ClockMeta):  # type: ignore[misc]
 
 
 def parse(moment: str) -> datetime:
-    """An ISO moment, `now` minus a number of days (`-7`), or an empty string for the ambient clock."""
     text = moment.strip()
     if not text:
         raise ValueError("an empty moment")
     if text.startswith("-") or text[0].isdigit():
         return datetime.fromisoformat(text.replace("Z", "+00:00"))
     raise ValueError("expected an ISO moment, got %r" % moment)
+
+
+# The era the fixtures were written in: a literal such as `2026-11-18T07:00:00+00:00` says "a moment sixteen days
+# back, at seven in the morning". `rebase` keeps that meaning on any day the suite runs (round 207).
+ERA = datetime(2026, 12, 1, tzinfo=timezone.utc)
+_REBASE_OFFSET: Optional[timedelta] = None
+
+
+def rebase(moment: str) -> str:
+    """A fixture's literal moment, moved onto today: same time of day, same distance in the past.
+
+    A test that says `at: "2026-11-18T07:00:00+00:00"` is saying two things — *this far back* and *this hour*. The
+    second is what the test reads; the first is an accident of the day it was written, and it becomes an expiry date
+    the moment some rule starts asking how old the record is (round 43's 14-day refusals, round 45's overdue debt).
+    Rebasing is a pure translation of the era the fixtures assume, so the distances between the literals inside a file
+    are preserved and every age the test was written against stays the same age.
+
+    The translation is computed **once per process**: two calls in one test must agree to the microsecond, or a fixture
+    and the assertion that reads it back would differ by however long the test took.
+    """
+    global _REBASE_OFFSET
+    if _REBASE_OFFSET is None:
+        _REBASE_OFFSET = datetime.now(timezone.utc) - ERA
+    graded = datetime.fromisoformat(moment.replace("Z", "+00:00"))
+    if graded.tzinfo is None:
+        graded = graded.replace(tzinfo=timezone.utc)
+    return (graded + _REBASE_OFFSET).isoformat()
 
 
 def shifted(days: float) -> datetime:

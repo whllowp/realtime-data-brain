@@ -7,11 +7,12 @@ rows carry -- a retired row's assertion lives on in its successor (boundary 383)
 
 import json
 
+from clock import rebase
 from brian import cli
 from brian.evolve import EVOLVE_DIR
 
 STREAM = {"source": "SMD", "streams": 1, "windows": 3, "scored": 2, "anomalous": 1}
-PLAIN = {"from": "", "to": "data/smd/stream-one.json", "at": "2026-11-20T08:00:00+00:00",
+PLAIN = {"from": "", "to": "data/smd/stream-one.json", "at": rebase("2026-11-20T08:00:00+00:00"),
          "geometry": "disagrees", "why": "claimed by hand"}
 
 
@@ -36,11 +37,11 @@ def _write(root, name, *, started, history=None, retired=None, stream_path="data
 
 def _chain(root):
     """One assertion carried through two rows: the origin was retired into a successor that inherited it."""
-    _write(root, "round-origin.json", started="2026-11-20T08:00:00+00:00",
+    _write(root, "round-origin.json", started=rebase("2026-11-20T08:00:00+00:00"),
            history=[dict(PLAIN, claim_origin="round-origin", claim_since=PLAIN["at"], claim_hops=0,
                          claim_since_source="derived", backfilled=True)],
-           retired={"at": "2026-11-20T09:00:00+00:00", "re_measured_as": "round-successor.json"})
-    _write(root, "round-successor.json", started="2026-11-20T09:00:00+00:00",
+           retired={"at": rebase("2026-11-20T09:00:00+00:00"), "re_measured_as": "round-successor.json"})
+    _write(root, "round-successor.json", started=rebase("2026-11-20T09:00:00+00:00"),
            history=[dict(PLAIN, inherited_from="round-origin.json", claim_origin="round-origin",
                          claim_since=PLAIN["at"], claim_hops=1, claim_since_source="backfilled",
                          backfilled=True)])

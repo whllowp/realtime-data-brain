@@ -7,10 +7,11 @@ look like that?".
 
 import json
 
+from clock import rebase
 from brian import cli
 from brian.evolve import EVOLVE_DIR, claim_mark
 
-CLAIM = {"from": "", "to": "data/smd/stream-one.json", "at": "2026-11-20T08:38:50+00:00",
+CLAIM = {"from": "", "to": "data/smd/stream-one.json", "at": rebase("2026-11-20T08:38:50+00:00"),
          "geometry": "disagrees", "why": "claimed by hand"}
 
 
@@ -56,7 +57,7 @@ def _fixture(root):
                "stream": {"source": "SMD", "streams": 1, "windows": 3, "scored": 2, "anomalous": 1},
                "stream_path": "data/smd/stream-one.json", "trials": [], "accepted": [], "rejected": [],
                "applied": ["v020"],
-               "stream_path_history": [dict(CLAIM, claim_hops=1, claim_since="2026-11-20T08:38:50+00:00",
+               "stream_path_history": [dict(CLAIM, claim_hops=1, claim_since=rebase("2026-11-20T08:38:50+00:00"),
                                             claim_since_source="derived")]}
     plain = {"round": "round-plain.json", "started_at": "2026-11-20T08:10:00+00:00",
              "finished_at": "2026-11-20T08:15:00+00:00",

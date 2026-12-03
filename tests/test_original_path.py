@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from clock import rebase
 from brian.campaign import campaign, format_campaign
 from brian.promote import (format_promotions, load_promotions, repaired_paths, same_stream_path,
                            write_verification)
@@ -85,7 +86,7 @@ def test_the_campaign_does_not_offer_a_command_while_the_original_is_gone(tmp_pa
 def test_the_table_marks_a_verdict_taken_on_the_original_file(tmp_path):
     _repaired_with_origin_gone(tmp_path)
     promotion = load_promotions(tmp_path)[0]
-    write_verification(tmp_path, promotion, {"checked_at": "2026-11-20T00:00:00+00:00", "verdict": "failed",
+    write_verification(tmp_path, promotion, {"checked_at": rebase("2026-11-20T00:00:00+00:00"), "verdict": "failed",
                                              "reason": "recall fell", "stream_path_moves": 1,
                                              "on_original_path": True})
     page = _page(tmp_path)

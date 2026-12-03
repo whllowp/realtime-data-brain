@@ -7,6 +7,7 @@ untruth the whole thread keeps finding, one layer up (boundaries 305, 319).
 """
 import json
 
+from clock import rebase
 from brian import cli
 from brian.evolve import load_settlements, preview_withdrawal_change, withdrawal_plan
 from test_drop_batch import _two_unpayable
@@ -65,7 +66,7 @@ def test_dropping_for_real_empties_the_family_the_preview_described(tmp_path, mo
 
 
 def test_preview_withdrawal_change_leaves_the_store_alone():
-    stored = [{"record": "a.json", "successor": "b.json", "at": "2026-01-01T00:00:00+00:00"}]
+    stored = [{"record": "a.json", "successor": "b.json", "at": rebase("2026-01-01T00:00:00+00:00")}]
     after = preview_withdrawal_change(stored, [["a.json", "b.json"]], why="why", by="bob")
     assert stored[0].get("withdrawn") is None
     assert len(after[0]["withdrawn"]) == 1

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from clock import rebase
 from brian import cli
 from brian.streams import load_stream_file, summarise
 
@@ -67,7 +68,7 @@ def test_the_queue_counts_what_is_left_and_what_it_would_reach(tmp_path):
 def test_a_retirement_that_names_a_file_pays_the_round_off(tmp_path):
     _stream_file(tmp_path)
     _round_file(tmp_path, "old-one", applied=1,
-                retired={"at": "2026-11-18T04:21:34+00:00", "re_measured_as": "round-new-one.json"})
+                retired={"at": rebase("2026-11-18T04:21:34+00:00"), "re_measured_as": "round-new-one.json"})
     _round_file(tmp_path, "new-one", stream_path="data/smd/stream-one.json", applied=1)
 
     progress = cli._rerun_progress(tmp_path)
@@ -84,7 +85,7 @@ def test_a_retirement_into_a_nameless_successor_pays_nothing(tmp_path):
     # which file it measured, so the question was not answered and the count must not move.
     _stream_file(tmp_path)
     _round_file(tmp_path, "old-one", applied=1,
-                retired={"at": "2026-11-18T04:21:34+00:00", "re_measured_as": "round-new-one.json"})
+                retired={"at": rebase("2026-11-18T04:21:34+00:00"), "re_measured_as": "round-new-one.json"})
     _round_file(tmp_path, "new-one", applied=1)
 
     progress = cli._rerun_progress(tmp_path)

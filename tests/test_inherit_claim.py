@@ -7,6 +7,7 @@ stood on it, and `--campaign`'s `claims` count fell although nothing had been re
 
 import json
 
+from clock import rebase
 from brian import cli
 from brian.campaign import campaign, format_campaign
 from brian.evolve import (EVOLVE_DIR, EvolveRules, Measurement, RoundResult, claim_note, claimed_rounds,
@@ -16,7 +17,7 @@ CLAIMED = {
     "round": "round-out-of-reach.json",
     "stream_path": "data/smd/stream-one.json",
     "stream_path_history": [
-        {"from": "", "to": "data/smd/stream-one.json", "at": "2026-11-20T08:38:50+00:00",
+        {"from": "", "to": "data/smd/stream-one.json", "at": rebase("2026-11-20T08:38:50+00:00"),
          "geometry": "disagrees", "why": "claimed by hand"},
     ],
 }

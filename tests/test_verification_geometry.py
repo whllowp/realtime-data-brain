@@ -8,6 +8,7 @@ failed promise.
 """
 import json
 
+from clock import rebase
 from brian.config import load_settings
 from brian.evolve import EvolveRules
 from brian.promote import (
@@ -137,7 +138,7 @@ def test_a_failed_check_is_kept_after_the_claim_is_re_established(tmp_path):
     path = _version_file(tmp_path)
     promotion = load_promotions(tmp_path)[0]
 
-    write_verification(tmp_path, promotion, first, reverted_at="2026-11-18T00:27:07+00:00")
+    write_verification(tmp_path, promotion, first, reverted_at=rebase("2026-11-18T00:27:07+00:00"))
     write_verification(tmp_path, promotion, second)
 
     document = json.loads(path.read_text(encoding="utf-8"))
