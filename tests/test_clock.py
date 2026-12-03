@@ -21,7 +21,7 @@ import pytest
 
 from brian import evolve
 
-from clock import FixedDatetime, install, parse, restore, shifted
+from clock import rebase, FixedDatetime, install, parse, restore, shifted
 
 # The class this module imported *before* any fixture ran: the seam replaces the module attribute, not what is bound
 # here, so these assertions can name both sides of the swap (boundary 474).
@@ -101,10 +101,13 @@ def test_the_audit_reads_a_literal_on_an_age_field_and_ignores_a_positional_one(
     import sys as _sys
 
     (tmp_path / "tests").mkdir()
+    # Round 209: the sample is written from a rebased moment, so the audit's own sample is as relative as the
+    # fixtures it is teaching the audit to count.
+    moment = rebase("2026-11-18T01:00:00+00:00")
     (tmp_path / "tests" / "test_sample.py").write_text(
-        'ROUND = {"at": "2026-11-18T01:00:00+00:00"}\n'
-        'ROW = {"started_at": "2026-11-18T01:00:00+00:00"}\n'
-        'STAMP = "2026-11-18T01:00:00+00:00"\n',
+        'ROUND = {"at": %r}\n' % moment
+        + 'ROW = {"started_at": %r}\n' % moment
+        + 'STAMP = %r\n' % moment,
         encoding="utf-8",
         newline="\n",
     )

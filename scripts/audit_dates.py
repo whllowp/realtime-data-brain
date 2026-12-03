@@ -53,6 +53,37 @@ KEY_BEFORE = re.compile(r"[\"']([a-z_]+)[\"']\s*:\s*$")
 CALL_BEFORE = re.compile(r"([a-z_]+)\s*=\s*$")
 
 
+ANCHOR = re.compile(r"^([A-Z][A-Z_0-9]*)\s*=\s*(datetime(?:\.fromisoformat)?\(.*)$")
+CLOCK_READ = re.compile(r"\brebase\(|\bnow\(|\butcnow\(|\btoday\(")
+
+
+class Anchor(NamedTuple):
+    """A module-level constant a file measures its moments against."""
+
+    path: str
+    line: int
+    name: str
+    expression: str
+
+    @property
+    def relative(self) -> bool:
+        """True when the constant is built from the clock, so it moves with the day the suite runs."""
+        return bool(CLOCK_READ.search(self.expression))
+
+
+def anchors(root: Path) -> List[Anchor]:
+    """Every `NAME = datetime(...)` in the test suite: the anchors a literal count cannot see."""
+    found: List[Anchor] = []
+    for path in sorted(root.glob("tests/*.py")):
+        body = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        for number, line in enumerate(body.split("\n"), start=1):
+            match = ANCHOR.match(line.strip())
+            if match is None or match.group(1) == "ERA":
+                continue
+            found.append(Anchor(path.name, number, match.group(1), match.group(2)))
+    return found
+
+
 class Literal(NamedTuple):
     path: str
     line: int
@@ -83,8 +114,10 @@ def literals(root: Path) -> List[Literal]:
     return found
 
 
-def report(found: Iterable[Literal]) -> str:
+def report(found: Iterable[Literal], fixed: Iterable[Anchor] = (), verbose: bool = True) -> str:
     rows = list(found)
+    verbose = verbose or bool([row for row in fixed if not row.relative])
+    fixed_rows = [row for row in fixed if not row.relative]
     by_field = Counter(row.field for row in rows)
     sensitive = [row for row in rows if row.age_sensitive]
     by_file = Counter(row.path for row in sensitive)
@@ -102,9 +135,23 @@ def report(found: Iterable[Literal]) -> str:
         for path, count in sorted(by_file.items(), key=lambda item: (-item[1], item[0])):
             lines.append("  %-42s %3d" % (path, count))
         lines.append("")
-        lines.append("each of these tests has an expiry date of its own: build the moment from now (`_ago(days)`)")
-        for row in sensitive:
-            lines.append("  %s:%d  %-16s %s" % (row.path, row.line, row.field, row.value))
+        if verbose:
+            lines.append("each of these tests has an expiry date of its own: build the moment from now (`_ago(days)`)")
+            for row in sensitive:
+                lines.append("  %s:%d  %-16s %s" % (row.path, row.line, row.field, row.value))
+        else:
+            lines.append("run with --list to see them one by one")
+    lines.append("")
+    if not fixed_rows:
+        lines.append("every anchor a test measures against is built from the clock")
+    else:
+        lines.append("%d anchor constant(s) are a fixed date, so every age measured against them expires:" % len(fixed_rows))
+        lines.append("")
+        for row in fixed_rows:
+            lines.append("  %s:%d  %s = %s" % (row.path, row.line, row.name, row.expression))
+        lines.append("")
+        lines.append("an anchor is not a literal: build it from the clock (`rebase(\"...\")`) and the ages it measures")
+        lines.append("stay the ages the assertions name (round 208)")
     return "\n".join(lines)
 
 
@@ -117,16 +164,22 @@ def main(argv: List[str] | None = None) -> int:
 
     root = Path(args.root)
     found = literals(root)
-    text = report(found)
-    if not args.list:
-        text = text.split("\n\n" + "each of these")[0]
-    print(text)
+    fixed = anchors(root)
+    print(report(found, fixed, verbose=args.list))
     (Path(args.root) / "var").mkdir(exist_ok=True)
-    (Path(args.root) / "var" / "date-audit.txt").write_text(report(found) + "\n", encoding="utf-8", newline="\n")
+    (Path(args.root) / "var" / "date-audit.txt").write_text(
+        report(found, fixed) + "\n", encoding="utf-8", newline="\n"
+    )
     sensitive = sum(1 for row in found if row.age_sensitive)
+    fixed_count = sum(1 for row in fixed if not row.relative)
     if args.strict and sensitive:
         print("--strict: %d literal(s) can decide an age" % sensitive)
         return 1
+    if args.strict and fixed_count:
+        print("--strict: %d anchor constant(s) are a fixed date" % fixed_count)
+        return 1
+    if args.strict:
+        print("--strict: no literal and no anchor can decide an age")
     return 0
 
 
