@@ -23,6 +23,10 @@ from brian import evolve
 
 from clock import FixedDatetime, install, parse, restore, shifted
 
+# The class this module imported *before* any fixture ran: the seam replaces the module attribute, not what is bound
+# here, so these assertions can name both sides of the swap (boundary 474).
+_REAL = datetime
+
 
 def test_the_seam_is_off_unless_a_moment_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     """The ordinary run must not be touched: `brian.evolve` reads the real clock.
@@ -31,12 +35,12 @@ def test_the_seam_is_off_unless_a_moment_is_named(monkeypatch: pytest.MonkeyPatc
     so it asks the question only of an unshifted run and says so otherwise.
     """
     if os.environ.get("BRIAN_TEST_CLOCK", "").strip():
-        assert evolve.datetime is not datetime, "a shifted run must have installed the seam"
+        assert evolve.datetime is not _REAL, "a shifted run must have installed the seam"
         pytest.skip("the ambient clock is shifted by BRIAN_TEST_CLOCK: nothing here to test")
-    before = datetime.now(timezone.utc)
+    before = _REAL.now(timezone.utc)
     asked = evolve.datetime.now(timezone.utc)
     assert timedelta(0) <= asked - before < timedelta(seconds=30)
-    assert evolve.datetime is datetime
+    assert evolve.datetime is _REAL
 
 
 def test_the_seam_moves_every_brian_module_that_reads_the_clock(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -51,7 +55,7 @@ def test_the_seam_moves_every_brian_module_that_reads_the_clock(monkeypatch: pyt
     finally:
         restore(replaced)
     if not os.environ.get("BRIAN_TEST_CLOCK", "").strip():
-        assert evolve.datetime is datetime
+        assert evolve.datetime is _REAL
 
 
 def test_a_moment_from_the_seam_is_still_a_datetime() -> None:
@@ -72,9 +76,9 @@ def test_parse_reads_an_iso_moment_and_refuses_a_relative_one(monkeypatch: pytes
 
 def test_shifted_is_relative_to_the_ambient_clock() -> None:
     """The helper the fixtures use builds a moment N days from today, so a test written with it cannot expire."""
-    before = datetime.now(timezone.utc)
+    before = _REAL.now(timezone.utc)
     moment = shifted(-7)
-    after = datetime.now(timezone.utc)
+    after = _REAL.now(timezone.utc)
     assert before - timedelta(days=7) - timedelta(seconds=1) <= moment <= after - timedelta(days=7) + timedelta(seconds=1)
 
 
@@ -115,10 +119,49 @@ def test_the_audit_reads_a_literal_on_an_age_field_and_ignores_a_positional_one(
     assert "at" in result.stdout
 
 
+def test_the_seam_moves_the_fixtures_with_the_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Round 206: a test file holds its own reference to `datetime`, so a helper such as `_ago(days)` aged its rows
+    against the real day while the code read the shifted one — the answer was off by the distance between the clocks.
+    Both must move, and the seam's own module must not.
+    """
+    import sys
+
+    import clock as clock_module
+
+    names = clock_module.moved_names()
+    assert "brian.evolve" in names
+    assert "conftest" in names
+    assert "clock" not in names
+    installed = install(datetime(2027, 6, 1, tzinfo=timezone.utc))
+    try:
+        # Under a shifted run the session fixture has already moved these modules, so `install` has nothing left to
+        # replace; what matters is the state, not who did it.
+        moved_tests = [name for name, module in sys.modules.items()
+                       if name.startswith("test_") and getattr(module, "datetime", None) is FixedDatetime]
+        assert moved_tests, "no test module is on the seam clock: a fixture keeps the real one"
+        assert sys.modules["test_clock"].datetime is FixedDatetime
+        # The seam's own module is never moved: it is the one that reads the real class to compare against.
+        assert "clock" not in names
+    finally:
+        restore(installed)
+
+
+def test_advance_moves_the_moment(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clock import advance
+
+    installed = install(datetime(2027, 6, 1, tzinfo=timezone.utc))
+    try:
+        before = FixedDatetime.now(timezone.utc)
+        advance(3600)
+        assert FixedDatetime.now(timezone.utc) - before == timedelta(hours=1)
+    finally:
+        restore(installed)
+
+
 def test_the_seam_is_installed_by_the_suite_fixture_when_the_variable_is_set() -> None:
     """The conftest fixture reads the same variable the run uses: when it is set, the seam is in force."""
     value = os.environ.get("BRIAN_TEST_CLOCK", "").strip()
     if value:
         assert evolve.datetime is FixedDatetime
     else:
-        assert evolve.datetime is datetime
+        assert evolve.datetime is _REAL

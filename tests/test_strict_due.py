@@ -9,6 +9,7 @@ and an operator who has to remember where a refusal lives re-tests the loudest s
 objection.
 """
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from brian import cli
@@ -17,8 +18,9 @@ NOW_DAYS = 30.0
 
 
 def _stamp(days_ago: float) -> str:
-    from datetime import datetime, timedelta, timezone
-
+    # Round 206: the import sits at module level on purpose. An import *inside* a helper binds the builtin class and
+    # a clock seam cannot move it -- the fixture would age its rows against the real day while the code reads the
+    # shifted one, and a refusal thirty days old would be measured as two hundred and nine.
     return (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
 
 

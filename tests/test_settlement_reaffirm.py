@@ -37,9 +37,12 @@ def _settled(tmp_path):
 def _later_claim(root, *, name="round-third.json", at=LATER):
     """A claim on the same successor, dated after the decision, and consistent with the successor's own record.
 
-    A claim the successor does not name is a fresh contradiction (round 118's own subject), and `--strict` would
-    charge that instead of the moved decision -- so the successor is pointed at the new claim as well.
+    Round 206: `LATER` is a constant computed from a fixed moment at import, so a caller that needs the claim to be
+    after *today* must pass its own moment (`at=_ago(-2)`); the default is kept for the tests whose point is the
+    ordering of two stored moments, not their distance from now.
     """
+    # A claim the successor does not name is a fresh contradiction (round 118's own subject), and `--strict` would
+    # charge that instead of the moved decision -- so the successor is pointed at the new claim as well.
     from test_provenance_block import _round
 
     _round(root, name, retired={"re_measured_as": SUCCESSOR, "at": at.isoformat()})
@@ -71,12 +74,15 @@ def _records(root):
 
 def test_a_reaffirmation_moves_the_moment_the_decision_speaks_about(tmp_path):
     _settled(tmp_path)
-    _later_claim(tmp_path)
+    claim_at = _ago(-2)
+    _later_claim(tmp_path, at=claim_at)
     before = moved_settlements(_records(tmp_path), load_settlements(tmp_path))
     assert [row["claims"] if "claims" in row else row["claimants"] for row in before] == [["round-third.json"]]
 
+    # Round 206: the re-affirmation is an hour after the claim it is meant to cover -- derived from that claim, not
+    # from a constant, so the two moments keep their order whatever day the suite runs on.
     again = reaffirm_link(tmp_path, RETIRED, SUCCESSOR, why="read today's books", by="alice",
-                          claimants=["round-third.json"], now=LATER + timedelta(hours=1))
+                          claimants=["round-third.json"], now=claim_at + timedelta(hours=1))
     assert again["changed"] is True and again["reaffirmations"] == 1
 
     after = moved_settlements(_records(tmp_path), load_settlements(tmp_path))

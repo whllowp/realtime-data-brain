@@ -14,6 +14,7 @@ from brian.evolve import load_settlements, reaffirm_link, reaffirm_plan, settle_
 
 from test_provenance_block import RETIRED, SUCCESSOR, _stream
 from test_settlement_reaffirm import _ago, _backdate_decision, _later_claim, _records, _settled
+from clock import advance
 from test_untested_answer import NOW
 
 
@@ -155,6 +156,9 @@ def test_a_second_reaffirmation_says_that_nothing_had_moved(tmp_path, monkeypatc
             "--settle-why", "read today's books", "--settle-by", "alice"]
     assert cli.main(args) == 0
     capsys.readouterr()
+    # Round 206: the second call happens an hour later. On a frozen clock the two calls share one moment, and the
+    # command answers 'already re-taken on <that moment>' -- true, but not the branch this test is about.
+    advance(3600)
     assert cli.main(args) == 0
     flat = " ".join(capsys.readouterr().out.split())
     # The first call re-took a moved decision; the second found nothing moved and says so instead of pretending to be

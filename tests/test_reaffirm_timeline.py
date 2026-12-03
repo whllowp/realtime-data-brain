@@ -31,7 +31,7 @@ def _plan(root, runs=None):
 
 def test_a_file_that_was_never_re_taken_counts_from_its_decision(tmp_path):
     _settled(tmp_path)
-    _later_claim(tmp_path)
+    _later_claim(tmp_path, at=_ago(-2))
     rows = _plan(tmp_path, runs=[])
     assert len(rows) == 1
     # No reaffirmations, so the moment is the decision's own -- "how much has happened since anyone last looked".
@@ -41,7 +41,7 @@ def test_a_file_that_was_never_re_taken_counts_from_its_decision(tmp_path):
 
 def test_a_re_taken_file_names_the_newest_confirmation(tmp_path):
     _settled(tmp_path)
-    _later_claim(tmp_path)
+    _later_claim(tmp_path, at=_ago(-2))
     from brian.evolve import load_settlements, reaffirm_link
     from brian.promote import history
 
@@ -57,7 +57,7 @@ def test_a_re_taken_file_names_the_newest_confirmation(tmp_path):
 
 def test_walks_since_counts_only_the_walks_after_the_confirmation(tmp_path):
     _settled(tmp_path)
-    _later_claim(tmp_path)
+    _later_claim(tmp_path, at=_ago(-2))
     from brian.evolve import load_settlements, reaffirm_link
     from brian.promote import history
 
@@ -78,7 +78,7 @@ def test_walks_since_counts_only_the_walks_after_the_confirmation(tmp_path):
 
 def test_no_walk_store_means_unknown_not_zero(tmp_path):
     _settled(tmp_path)
-    _later_claim(tmp_path)
+    _later_claim(tmp_path, at=_ago(-2))
     plan = _plan(tmp_path, runs=None)
     # A count nobody computed must print as unknown; `0 walk(s) since` would be a measurement (boundary 280).
     assert plan[0]["walks_since"] is None
@@ -94,14 +94,14 @@ def rows_origin(root):
 
 def test_the_campaign_page_prints_when_the_file_was_last_looked_at(tmp_path):
     _settled(tmp_path)
-    _later_claim(tmp_path)
+    _later_claim(tmp_path, at=_ago(-2))
     page = " ".join(format_campaign(campaign(tmp_path)).split())
     assert "never re-taken" in page
 
 
 def test_the_json_carries_the_timeline(tmp_path):
     _settled(tmp_path)
-    _later_claim(tmp_path)
+    _later_claim(tmp_path, at=_ago(-2))
     row = campaign(tmp_path).to_dict()["reaffirm_plan"][0]
     assert "last_retaken" in row and "walks_since" in row
     assert row["walks_since"] == 0
@@ -109,7 +109,7 @@ def test_the_json_carries_the_timeline(tmp_path):
 
 def test_a_per_file_cap_charges_one_file_that_holds_the_debt(tmp_path, monkeypatch, capsys):
     _settled(tmp_path)
-    _later_claim(tmp_path)
+    _later_claim(tmp_path, at=_ago(-2))
     monkeypatch.chdir(tmp_path)
     # One stale decision on one file: a per-file cap of 0 is exceeded, while a total cap of 5 is not.
     assert cli.main(["evolve", "--audit", "--strict", "--max-moved-per-file", "0"]) == 1
@@ -120,7 +120,7 @@ def test_a_per_file_cap_charges_one_file_that_holds_the_debt(tmp_path, monkeypat
 
 def test_a_generous_per_file_cap_does_not_charge(tmp_path, monkeypatch):
     _settled(tmp_path)
-    _later_claim(tmp_path)
+    _later_claim(tmp_path, at=_ago(-2))
     monkeypatch.chdir(tmp_path)
     assert cli.main(["evolve", "--audit", "--strict", "--max-moved-per-file", "1"]) == 0
 

@@ -5,6 +5,8 @@ always carried the newest `at`, so after a second re-measurement nothing said th
 record standing on it.
 """
 
+from datetime import datetime, timedelta
+
 from brian.campaign import campaign, format_campaign
 from brian.evolve import claimed_rounds, inherit_claim
 
@@ -44,8 +46,12 @@ def test_a_second_re_measurement_keeps_the_first_origin():
 
 def test_the_measurement_moment_moves_while_the_claim_moment_does_not():
     first = _successor(inherit_claim(CLAIMED, "data/smd/stream-one.json"))
-    second_entry = inherit_claim(first, "data/smd/stream-one.json")[0]
+    # Round 206: a re-measurement takes a new `at` and keeps the claim's. On a frozen clock "new" and "old" are the
+    # same instant, so the test names the later moment instead of assuming the clock advanced between two calls.
+    later = datetime.fromisoformat(first["stream_path_history"][0]["at"]) + timedelta(hours=1)
+    second_entry = inherit_claim(first, "data/smd/stream-one.json", now=later)[0]
 
+    assert second_entry["at"] == later.isoformat()
     assert second_entry["at"] != first["stream_path_history"][0]["at"]
     assert second_entry["claim_since"] == first["stream_path_history"][0]["claim_since"]
 

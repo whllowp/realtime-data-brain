@@ -73,12 +73,44 @@ def shifted(days: float) -> datetime:
     return datetime.now(timezone.utc) + timedelta(days=days)
 
 
+def advance(seconds: float = 1.0) -> None:
+    """Move the seam's moment forward, so a test about two separate moments has two of them.
+
+    With the seam off this changes nothing anyone reads: the real clock moves by itself, which is why such a test
+    passes on an ordinary run and fails on a frozen one. A test that needs time to pass must say how much.
+    """
+    FixedDatetime.set_moment(FixedDatetime._moment + timedelta(seconds=seconds))
+
+
+def moved_names() -> list:
+    """The modules whose `datetime` reference moves: the code under test, and the tests that age its inputs.
+
+    Round 206 measured why the second group matters: a fixture helper such as
+
+        def _ago(days): return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+    means "twenty days before *the* clock" -- but a test file keeps its own reference to the builtin, so under a
+    shifted run the fixture ages its rows against the real day while the code reads the shifted one, and the age the
+    assertion was written for is off by the distance between the two. Two clocks in one run make a fixture that says
+    "twenty days old" into one that says "two hundred and nine". Moving both is what makes the run answer the question
+    it is asked.
+    """
+    names = []
+    for name in list(sys.modules):
+        if name == "clock":
+            continue
+        if name.startswith("brian") or name.startswith("test_") or name == "conftest":
+            names.append(name)
+    return names
+
+
 def install(moment: datetime) -> Dict[str, object]:
-    """Point every loaded `brian` module at the fixed clock, and return the references to put back."""
+    """Point the code under test and its fixtures at the fixed clock, and return the references to put back."""
     FixedDatetime.set_moment(moment)
     replaced: Dict[str, object] = {}
-    for name, module in list(sys.modules.items()):
-        if not name.startswith("brian"):
+    for name in moved_names():
+        module = sys.modules.get(name)
+        if module is None:
             continue
         current = getattr(module, "datetime", None)
         if current is datetime:
