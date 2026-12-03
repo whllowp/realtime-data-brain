@@ -1,0 +1,94 @@
+"""A clock the suite can be moved to, so a test that silently asks "what day is it" fails inside the run.
+
+Round 43 gave a refusal a fourteen-day expiry; round 204 found `tests/test_refusal_scope.py` dated 2026-11-18 and failing
+on 2026-12-02 with a message that looked like a regression. The static audit (`scripts/audit_dates.py`) counts the
+literals on fields an age is read from, but a count cannot tell which of them a test's verdict depends on. Moving the
+clock can: run the suite with `BRIAN_TEST_CLOCK=2027-06-01T00:00:00+00:00` and every test whose answer depends on
+"today" fails, naming itself.
+
+The seam is test-only: each `brian` module holds its own reference to the builtin `datetime` class, so replacing that
+reference in the module decides what that module believes the date is. Nothing in `src/` knows about this file.
+"""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Optional
+
+
+class _ClockMeta(type):
+    """`isinstance(moment, datetime)` must stay true for moments this seam did not create.
+
+    Replacing a module's `datetime` with a subclass changes what `isinstance(value, datetime)` means inside that
+    module: a genuine `datetime` built anywhere else -- a `now=` argument from a test, a `fromisoformat` result, a
+    record's own moment -- is an instance of the base class and **not** of the subclass, so the code takes its
+    "no clock given" branch and reads the wall clock instead. Round 205 measured that: 119 tests failed on a shifted
+    clock, and the ones that pass an explicit moment were failing for this reason rather than for their dates.
+    """
+
+    def __instancecheck__(cls, instance: object) -> bool:
+        return isinstance(instance, _REAL_DATETIME)
+
+    def __subclasscheck__(cls, subclass: type) -> bool:
+        return issubclass(subclass, _REAL_DATETIME)
+
+
+_REAL_DATETIME = datetime
+
+
+class FixedDatetime(datetime, metaclass=_ClockMeta):  # type: ignore[misc]
+    """`datetime` with `now`/`utcnow`/`today` answered from one fixed moment."""
+
+    _moment: datetime = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    @classmethod
+    def set_moment(cls, moment: datetime) -> None:
+        cls._moment = moment
+
+    @classmethod
+    def now(cls, tz: Optional[timezone] = None) -> "FixedDatetime":
+        return cls._moment.astimezone(tz) if tz is not None else cls._moment.replace(tzinfo=None)
+
+    @classmethod
+    def utcnow(cls) -> "FixedDatetime":
+        return cls._moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+    @classmethod
+    def today(cls) -> "FixedDatetime":
+        return cls.now()
+
+
+def parse(moment: str) -> datetime:
+    """An ISO moment, `now` minus a number of days (`-7`), or an empty string for the ambient clock."""
+    text = moment.strip()
+    if not text:
+        raise ValueError("an empty moment")
+    if text.startswith("-") or text[0].isdigit():
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    raise ValueError("expected an ISO moment, got %r" % moment)
+
+
+def shifted(days: float) -> datetime:
+    return datetime.now(timezone.utc) + timedelta(days=days)
+
+
+def install(moment: datetime) -> Dict[str, object]:
+    """Point every loaded `brian` module at the fixed clock, and return the references to put back."""
+    FixedDatetime.set_moment(moment)
+    replaced: Dict[str, object] = {}
+    for name, module in list(sys.modules.items()):
+        if not name.startswith("brian"):
+            continue
+        current = getattr(module, "datetime", None)
+        if current is datetime:
+            replaced[name] = current
+            setattr(module, "datetime", FixedDatetime)
+    return replaced
+
+
+def restore(replaced: Dict[str, object]) -> None:
+    for name, original in replaced.items():
+        module = sys.modules.get(name)
+        if module is not None:
+            setattr(module, "datetime", original)

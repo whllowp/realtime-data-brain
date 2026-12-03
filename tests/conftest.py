@@ -8,13 +8,36 @@ in CI alike, and they are cleaned up per test as usual.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
+from clock import install, restore
+
 _TEMP_ROOT = Path(__file__).resolve().parent.parent / "var" / "pytest-tmp"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def fixed_clock():
+    """Move every `brian` module to the moment `BRIAN_TEST_CLOCK` names, when it is set.
+
+    Unset (the normal case) nothing is patched: 2595 tests keep running against the real clock. Set, each test that
+    decides its answer from "today" fails and names itself — which is how a date-bomb is found in one run instead of on
+    the day it explodes (round 205).
+    """
+    moment = os.environ.get("BRIAN_TEST_CLOCK", "").strip()
+    if not moment:
+        yield None
+        return
+    replaced = install(datetime.fromisoformat(moment.replace("Z", "+00:00")))
+    try:
+        yield datetime.fromisoformat(moment.replace("Z", "+00:00")).astimezone(timezone.utc)
+    finally:
+        restore(replaced)
 
 
 @pytest.fixture
