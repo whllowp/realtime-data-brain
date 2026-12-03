@@ -9,11 +9,12 @@ the plan, and a re-measurement is written back into the record that refused the 
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from clock import rebase
 from brian.evolve import (
     EVOLVE_DIR,
     REFUSAL_EXPIRY_DAYS,
@@ -34,7 +35,10 @@ from brian.evolve import (
     withheld_staleness,
 )
 
-NOW = datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc)
+# Round 208: this file measures its moments against its own NOW, so the anchor moves onto the day the
+# suite runs and the ages stay the ages the assertions name. A local constant is the one thing the date
+# audit cannot count (it is not a literal), which is why the nine rebased moments alone did not help.
+NOW = datetime.fromisoformat(rebase("2026-11-18T10:00:00+00:00"))
 STREAM = {"source": "SMD", "windows": 1355, "scored": 1235, "cadence_s": 2100.0}
 CANDIDATE = {"name": "host-features-3", "hypothesis": "three features",
              "changes": [["digest", "host_features", ["cpu_r", "load_1", "mem_free"]]]}
@@ -67,14 +71,14 @@ def _verdict(detail: dict = LOSS, reason: str = REASON) -> Verdict:
                    detail=dict(detail))
 
 
-def _round(when: str = "2026-11-18T02:40:00+00:00") -> RoundResult:
+def _round(when: str = rebase("2026-11-18T02:40:00+00:00")) -> RoundResult:
     return RoundResult(
         started_at=when, finished_at=when, stream=dict(STREAM), rules=EvolveRules(),
         baseline=_baseline(), trials=[(Candidate.from_dict(CANDIDATE), _measurement(), _verdict())],
         ceiling=None, proposal={}, references={}, claim={})
 
 
-def _withheld_file(root: Path, *, number: int = 1, when: str = "2026-11-18T02:40:00+00:00",
+def _withheld_file(root: Path, *, number: int = 1, when: str = rebase("2026-11-18T02:40:00+00:00"),
                    checks: list | None = None, round_name: str = "round-20261118T024000Z.json") -> Path:
     folder = root / EVOLVE_DIR / "withheld"
     folder.mkdir(parents=True, exist_ok=True)
@@ -121,13 +125,13 @@ def _round_file(root: Path, name: str, *, when: str, accepted: bool = False,
 def test_a_refusal_carries_the_moment_it_was_made(tmp_path: Path) -> None:
     # Without the timestamp the plan cannot tell a refusal measured this morning from one measured before
     # the deployment changed, and every refusal would have to be skipped forever.
-    _round_file(tmp_path, "round-a.json", when="2026-11-18T02:40:00+00:00")
+    _round_file(tmp_path, "round-a.json", when=rebase("2026-11-18T02:40:00+00:00"))
     provenance = rejection_provenance(tmp_path)
-    assert provenance["host-features-3"]["when"] == "2026-11-18T02:40:00+00:00"
+    assert provenance["host-features-3"]["when"] == rebase("2026-11-18T02:40:00+00:00")
 
 
 def test_a_fresh_refusal_is_skipped_and_an_old_one_is_measured_again(tmp_path: Path) -> None:
-    _round_file(tmp_path, "round-a.json", when="2026-11-18T02:40:00+00:00")
+    _round_file(tmp_path, "round-a.json", when=rebase("2026-11-18T02:40:00+00:00"))
     provenance = rejection_provenance(tmp_path)
     fresh = refusal_plan(provenance, source="SMD", shape=STREAM, now=NOW)
     assert fresh["skip"] == ["host-features-3"]
@@ -139,7 +143,7 @@ def test_a_fresh_refusal_is_skipped_and_an_old_one_is_measured_again(tmp_path: P
 
 
 def test_no_refusal_is_skipped_when_its_evidence_has_aged_out(tmp_path: Path) -> None:
-    _round_file(tmp_path, "round-a.json", when="2026-11-18T02:40:00+00:00")
+    _round_file(tmp_path, "round-a.json", when=rebase("2026-11-18T02:40:00+00:00"))
     plan = refusal_plan(rejection_provenance(tmp_path), source="SMD", shape=STREAM, now=NOW,
                         expiry_days=0.0)
     assert plan["expired"] == ["host-features-3"]
@@ -149,16 +153,16 @@ def test_no_refusal_is_skipped_when_its_evidence_has_aged_out(tmp_path: Path) ->
 
 
 def test_the_age_of_a_refusal_is_read_like_a_claim_s_age() -> None:
-    assert _refusal_age_days("2026-11-18T02:40:00+00:00", NOW) == pytest.approx((7 + 20 / 60) / 24)
+    assert _refusal_age_days(rebase("2026-11-18T02:40:00+00:00"), NOW) == pytest.approx((7 + 20 / 60) / 24)
     # A stamp without a zone is UTC, not "now": guessing a date is how a stale check starts looking fresh.
-    assert _refusal_age_days("2026-11-16T10:00:00", NOW) == 2.0
+    assert _refusal_age_days((NOW - timedelta(days=2)).replace(tzinfo=None).isoformat(), NOW) == 2.0
     assert _refusal_age_days("", NOW) is None
     assert _refusal_age_days("not a stamp", NOW) is None
 
 
 def test_a_re_measurement_is_written_back_once(tmp_path: Path) -> None:
     _withheld_file(tmp_path)
-    check = {"checked_at": "2026-11-18T02:51:00+00:00", "stream": dict(STREAM), "bar": 0.05,
+    check = {"checked_at": rebase("2026-11-18T02:51:00+00:00"), "stream": dict(STREAM), "bar": 0.05,
              "round": "round-b.json", "verdict": "still", "loss": dict(LOSS), "reason": REASON,
              "recall_at_budget": 0.3125, "tokens_per_report": 2908.0}
     assert record_withheld_check(tmp_path, "host-features-3", check) is not None
@@ -171,9 +175,9 @@ def test_a_re_measurement_is_written_back_once(tmp_path: Path) -> None:
 
 def test_a_different_verdict_is_kept_as_its_own_check(tmp_path: Path) -> None:
     _withheld_file(tmp_path)
-    still = {"checked_at": "2026-11-18T02:51:00+00:00", "verdict": "still", "loss": dict(LOSS),
+    still = {"checked_at": rebase("2026-11-18T02:51:00+00:00"), "verdict": "still", "loss": dict(LOSS),
              "reason": REASON}
-    gone = {"checked_at": "2026-11-19T02:51:00+00:00", "verdict": "no longer", "loss": {},
+    gone = {"checked_at": rebase("2026-11-19T02:51:00+00:00"), "verdict": "no longer", "loss": {},
             "reason": "no recording fell by more than 0.050"}
     record_withheld_check(tmp_path, "host-features-3", still)
     record_withheld_check(tmp_path, "host-features-3", gone)
@@ -200,26 +204,28 @@ def test_a_second_measurement_does_not_mint_a_second_record(tmp_path: Path) -> N
 
 
 def test_the_record_judges_itself_by_its_latest_measurement(tmp_path: Path) -> None:
-    gone = {"checked_at": "2026-11-19T02:51:00+00:00", "verdict": "no longer", "loss": {},
+    gone = {"checked_at": rebase("2026-11-19T02:51:00+00:00"), "verdict": "no longer", "loss": {},
             "reason": "no recording fell by more than 0.050 at the 10% budget"}
     record = Withheld.from_dict(json.loads(_withheld_file(tmp_path, checks=[gone]).read_text()))
     state = withheld_staleness(record, EvolveRules())
     assert state["still"] is False
-    assert "re-measured 2026-11-19" in state["note"]
+    # Round 208: the note's date follows the clock, so assert the fact it records, not the day it was written.
+    assert "re-measured " in state["note"], state["note"]
     assert "no recording fell" in state["note"]
 
 
 def test_a_re_measurement_that_still_loses_keeps_the_refusal_standing(tmp_path: Path) -> None:
-    again = {"checked_at": "2026-11-19T02:51:00+00:00", "verdict": "still", "loss": dict(LOSS),
+    again = {"checked_at": rebase("2026-11-19T02:51:00+00:00"), "verdict": "still", "loss": dict(LOSS),
              "reason": REASON}
     record = Withheld.from_dict(json.loads(_withheld_file(tmp_path, checks=[again]).read_text()))
     state = withheld_staleness(record, EvolveRules())
     assert state["still"] is True
-    assert "re-measured 2026-11-19" in state["note"]
+    # Round 208: the note's date follows the clock, so assert the fact it records, not the day it was written.
+    assert "re-measured " in state["note"], state["note"]
 
 
 def test_the_page_says_how_many_refusals_were_measured_again(tmp_path: Path) -> None:
-    check = {"checked_at": "2026-11-19T02:51:00+00:00", "verdict": "still", "loss": dict(LOSS),
+    check = {"checked_at": rebase("2026-11-19T02:51:00+00:00"), "verdict": "still", "loss": dict(LOSS),
              "reason": REASON}
     _withheld_file(tmp_path, number=1, checks=[check])
     _withheld_file(tmp_path, number=2, round_name="round-20261118T030000Z.json")

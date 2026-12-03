@@ -14,7 +14,7 @@ which of the two things happened (boundary 188).
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from brian import cli
@@ -22,10 +22,14 @@ from brian.campaign import campaign, format_campaign
 from brian.evolve import Measurement, audit, format_audit, repair_legacy
 from brian.promote import (cleared_summary, in_force_disputes, in_force_history,
                            load_promotions, observe_in_force_disputes, record_clearing, stale_in_force_disputes)
+from clock import rebase
 from test_in_force_provenance import _state
 from test_provenance_block import _legacy, _round, _stream, _version
 
-NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+# Round 208: the moment these fixtures were written around, moved onto the day the suite runs. An age
+# computed against NOW is the same age in 2026 and in a shifted run; the constant was the last literal
+# the date audit could not see (a constant is not a literal, so nothing counted it).
+NOW = datetime.fromisoformat(rebase("2026-12-01T12:00:00+00:00"))
 
 
 def _copied(root: Path) -> None:
