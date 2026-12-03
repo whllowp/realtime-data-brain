@@ -8,6 +8,8 @@ a retired record nobody re-checked, refused at a different sampling — and only
 """
 import json
 
+from datetime import datetime, timedelta, timezone
+
 from brian.campaign import campaign, format_campaign
 from brian.evolve import (EvolveRules, _sampling_differs, history, previously_rejected,
                           refusal_plan, rejection_provenance, retire)
@@ -16,6 +18,17 @@ RULES = EvolveRules()
 SMD = {"source": "SMD", "windows": 1355, "scored": 1235, "cadence_s": 2100.0}
 SMD_CHECK = {"source": "SMD", "windows": 948, "scored": 828, "cadence_s": 3000.0}
 DEMO = {"source": "demo", "windows": 40, "scored": 35}
+
+
+def _ago(days: float) -> str:
+    """A moment `days` before now.
+
+    Round 43 gave a "skip" refusal an expiry (`REFUSAL_EXPIRY_DAYS`), so a fixture round dated 2026-11-18 stopped
+    being a skip on 2026-12-02: the test passed for fourteen days after it was written and failed on the fifteenth,
+    which is a claim about the calendar rather than about the scoping this file is testing (round 204).
+    """
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
 
 REJECT = {"accepted": False, "rule": "gain", "reason": "recall at the budget did not rise"}
 ACCEPT = {"accepted": True, "rule": "cost", "reason": "the bill per report fell"}
@@ -53,8 +66,8 @@ def _round_file(root, name, *, stream, verdicts, recall=0.30):
     } for candidate, flags in verdicts.items()]
     payload = {
         "round": name,
-        "started_at": "2026-11-18T01:00:00+00:00",
-        "finished_at": "2026-11-18T01:01:00+00:00",
+        "started_at": _ago(1),
+        "finished_at": _ago(1),
         "stream": dict(stream),
         "rules": RULES.to_dict(),
         "baseline": _measurement("baseline"),

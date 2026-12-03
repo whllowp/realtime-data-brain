@@ -10992,6 +10992,55 @@ CRLF：两个老测试直接把 `read_bytes().decode("utf-8")` 交给 `payload_w
 **边界 468**：只读一个函数的读取器必须先归一化行尾、并且确实停在下一个顶层定义处；否则它读的是整个文件，
 任何一条「数字个数」的结论都会变成「整个模块有多少个数字」。
 
+### 3.208 一个数字站在哪个标签下面：顺序是一句声明
+
+第 203 轮让总结句的每个数**就地**从计数里读。那是对「这个数从哪儿来」的断言，不是对「它站在哪个标签下面」
+的断言。把格式化参数表里的两项对调——`% (counts["file_forms"], counts["writers"], …)`——每个数仍然就地读自
+计数、仍然印九个数字，只是 `writer(s)` 和 `file-level form(s)` 互相拿了对方的数。
+
+于是把顺序声明一次（`CHECK_SENTENCE_FIELDS`，九对「标签、计数键」），再用它读三处：
+
+```
+clean: []
+declared:  ['writers', 'file_forms', 'named_gaps', 'why_empty_values', 'verified_shapes', 'source_files', 'mechanisms', 'claims', 'sentences']
+formatted: ['writers', 'file_forms', 'named_gaps', 'why_empty_values', 'verified_shapes', 'source_files', 'mechanisms', 'claims', 'sentences']
+
+tuple swap:
+   the check sentence formats 'file_forms' in position 1 where CHECK_SENTENCE_FIELDS declares 'writers': the two numbers stand under each other's label (boundary 469)
+  shape problems (round 203 is satisfied): []
+
+label swap:
+   the check sentence's format string prints its labels in an order CHECK_SENTENCE_FIELDS does not declare, so a reader pairs each number with the wrong label (boundary 469)
+
+stale number:
+   ["the check sentence prints 99 next to 'writer(s)' and the counts say 26: the label and the number no longer belong together (boundary 469)"]
+```
+
+第二条证明输出里那行 `shape problems (round 203 is satisfied): []` 是本轮存在的理由：上一轮的检查在这份源码上
+完全通过。
+
+**第一个坑：判据必须来自被检查的那段文本。** 第一版从**渲染出来的句子**里找标签位置（`sentence.find(label)`），
+而渲染总是调用当前进程里活着的那份函数——传进来一份改过的源码，标签位置永远是「没改的」那一份，于是「标签
+对调」证明了什么都不报。改成从 `text` 里的格式串读（`_function_body(text, "payload_check_sentence").split("% (")[0]`）。
+
+**第二个坑是我的证明写错了。** 「数字过时」那条第一次传的是 `counts=wrong` 加 `sentence=payload_check_sentence(wrong)`
+——两边一致，当然什么都不报。真正要证明的是「句子用旧计数渲染、计数已经变了」，于是传 `counts` 为真值、`sentence`
+由 `dict(counts, writers=99)` 渲染。**证明脚本自己也要能被否掉**（第 192 轮记过同一件事，这是第二次）。
+
+**这一轮顺带修掉的两类红。** 完整的套件跑出 54 个失败，其中 52 个是 Laya 在 1 天 19 小时的间隔后没启动
+（第 183 轮的教训：长间隔之后先看服务，再看代码）；剩下两个是 `tests/test_refusal_scope.py` 里的**日期炸弹**——
+那两轮的 `started_at` 写死为 `2026-11-18`，而第 43 轮给「skip 类拒绝」加了 14 天有效期，于是这两个测试在写成之后
+的第 14 天通过、第 16 天失败。修法是把夹具的时刻改成相对现在（`_ago(1)`），并在文件里写明原因：这两个测试
+讲的是「拒绝属于某个流和某种采样」，不是「拒绝有多老」。
+
+仓库里还有 246 处写死的测试日期。大多数只是数据，但凡是**喂给「年龄」计算**的那个都是同一颗炸弹，这一项写进
+下一轮。
+
+**边界 469**：一个数字和它旁边的标签是同一句断言，顺序是这句话的一部分；「这个数从计数里来」不蕴含「它站在
+自己的标签下面」，两者要分别核对，而核对顺序的判据必须取自被检查的那段文本。
+**边界 470**：夹具里的日期如果决定某个年龄，这个测试就是对日历的断言——它在写完后第 N 天开始失败，而失败信息
+看起来像回归。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -11771,4 +11820,12 @@ missing for the next level
 
 189. 总结句的**顺序**仍然没有被检查：参数表的第 i 项和格式串里第 i 个标签之间只靠位置约定，把两个键对调
      （或对调 `PAYLOAD_PAGE_CROSS_ALONE` 里那三个没有第二个读者的）之后，每个数仍然「就地读自计数」，而标签与
+     数字已不是一回事。让标签成为一张表（`CHECK_SENTENCE_FIELDS`），并让 `--check` 按位置核对参数表。
+     已完成：`CHECK_SENTENCE_FIELDS` 声明九对「标签、计数键」，`payload_check_sentence_label_problems()` 用它读三处
+     （格式串里的标签顺序、参数表里的计数顺序、渲染出的数字），并把「检查跑在错的那份文本上」和一份自洽的
+     「过时数字」证明都修掉了；顺带定位了两个日期炸弹（§3.208；边界 469、470）。
      数字已不是一回事。让标签成为一张表（`CHECK_SENTENCE_LABELS`），并让 `--check` 按位置核对参数表。
+
+190. 把测试里写死的 246 处日期分类：凡是被喂进年龄计算（拒绝有效期、上限漂移、结算过期、走过多久）的，改成
+     相对现在生成，并在夹具处说明它在测的不是「有多老」。先写一个扫描（`scripts/audit_dates.py`）把「写死的日期」
+     和「传给谁」列出来，再按类别改，不要一处一处地试。

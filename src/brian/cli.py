@@ -1454,6 +1454,93 @@ PAYLOAD_PAGE_CROSS: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
 # "nobody paired it" (boundary 466).
 PAYLOAD_PAGE_CROSS_ALONE: Tuple[str, ...] = ("file_forms", "named_gaps", "why_empty_values")
 
+# Round 204 (item 189): the summary prints nine numbers next to nine labels, and nothing compared the order of the two.
+# Swapping two entries of the format tuple still reads every number inline from a count (round 203 is satisfied) and
+# still prints nine numbers -- the two labels simply carry each other's number (boundary 469). The order is declared
+# here once: the format string's labels, the tuple's arguments and the rendered sentence are all read against it.
+CHECK_SENTENCE_FIELDS: Tuple[Tuple[str, str], ...] = (
+    ("writer(s)", "writers"),
+    ("file-level form(s)", "file_forms"),
+    ("named gap(s)", "named_gaps"),
+    ("why_empty value(s)", "why_empty_values"),
+    ("verified shape(s)", "verified_shapes"),
+    ("source file(s)", "source_files"),
+    ("mechanism(s)", "mechanisms"),
+    ("claim(s)", "claims"),
+    ("sentence(s)", "sentences"),
+)
+
+
+def _sentence_argument_keys(text: str) -> List[str]:
+    """The counts the summary formats, in the order its format tuple lists them."""
+    function = _function_body(text, "payload_check_sentence")
+    formatted = re.search(r"% \(([^)]*)\)", function)
+    if formatted is None:
+        return []
+    parts = [item.strip() for item in formatted.group(1).split(",") if item.strip()]
+    return [re.search(r'counts\["([a-z_]+)"\]', part).group(1) for part in parts
+            if re.fullmatch(r'counts\["[a-z_]+"\]', part)]
+
+
+def payload_check_sentence_label_problems(text: Optional[str] = None,
+                                          counts: Optional[Mapping[str, int]] = None,
+                                          sentence: Optional[str] = None) -> List[str]:
+    """Round 204 (item 189): every printed number sits next to the label whose count produced it.
+
+    Three readings of one order: the labels written into the format string, the counts in the format tuple, and the
+    digits in the rendered sentence. Each pair is checked against CHECK_SENTENCE_FIELDS, so a swap shows up as a
+    disagreement instead of as two numbers standing under each other's name (boundary 469).
+    """
+    text = _read_source("cli.py") if text is None else text
+    counts = dict(payload_page_counts() if counts is None else counts)
+    sentence = payload_check_sentence(counts) if sentence is None else sentence
+    declared = [key for _label, key in CHECK_SENTENCE_FIELDS]
+    problems: List[str] = []
+
+    read = payload_check_sentence_keys(text)
+    for key in declared:
+        if key not in read:
+            problems.append("CHECK_SENTENCE_FIELDS declares %r and the check sentence reads no such count (boundary 469)"
+                            % key)
+    for key in read:
+        if key not in declared:
+            problems.append("the check sentence reads %r and CHECK_SENTENCE_FIELDS gives it no label, so its number "
+                            "stands next to a label that is not its own (boundary 469)" % key)
+
+    written = _sentence_argument_keys(text)
+    if written and written != declared:
+        for position, (have, want) in enumerate(zip(written, declared)):
+            if have != want:
+                problems.append("the check sentence formats %r in position %d where CHECK_SENTENCE_FIELDS declares %r: "
+                                "the two numbers stand under each other's label (boundary 469)"
+                                % (have, position + 1, want))
+                break
+        if len(written) != len(declared):
+            problems.append("the check sentence formats %d count(s) and CHECK_SENTENCE_FIELDS declares %d label(s) "
+                            "(boundary 469)" % (len(written), len(declared)))
+
+    # The labels are read from the format string in the text, not from the rendered sentence: a caller hands over the
+    # source it wants judged, and the sentence this process can render is always the live one.
+    format_string = _function_body(text, "payload_check_sentence").split("% (")[0]
+    positions = [format_string.find(label) for label, _key in CHECK_SENTENCE_FIELDS]
+    if any(position < 0 for position in positions):
+        missing = [label for (label, _key), position in zip(CHECK_SENTENCE_FIELDS, positions) if position < 0]
+        problems.append("the check sentence's format string no longer prints %s, so its number has no label to stand "
+                        "under (boundary 469)" % ", ".join(repr(label) for label in missing))
+    elif positions != sorted(positions):
+        problems.append("the check sentence's format string prints its labels in an order CHECK_SENTENCE_FIELDS does "
+                        "not declare, so a reader pairs each number with the wrong label (boundary 469)")
+
+    for label, key in CHECK_SENTENCE_FIELDS:
+        match = re.search(r"(\d+) %s" % re.escape(label), sentence)
+        if match is None:
+            continue
+        if int(match.group(1)) != int(counts[key]):
+            problems.append("the check sentence prints %s next to %r and the counts say %s: the label and the number "
+                            "no longer belong together (boundary 469)"
+                            % (match.group(1), label, counts[key]))
+    return problems
+
 
 def _function_body(text: str, name: str) -> str:
     """The body of one top-level function in a source text, up to the next top-level definition.
@@ -1932,6 +2019,8 @@ def payload_writer_problems(source: Optional[str] = None) -> List[str]:
     # Round 203 (item 188): and the summary's own numbers are read from the counts one for one, so a
     # rewrite that formats a variable would empty the coverage check instead of loosening it.
     problems.extend(payload_check_sentence_shape_problems(text))
+    # Round 204 (item 189): and each number sits next to the label whose count produced it.
+    problems.extend(payload_check_sentence_label_problems(text))
     # Round 189 (item 174): a head the reader does not know is a hole in every chain it holds, so the reader's
     # vocabulary is compared with the compound statements this source actually uses (boundary 443).
     problems.extend(payload_source_call_problems())
