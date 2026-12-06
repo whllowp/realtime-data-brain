@@ -18,7 +18,7 @@ backfilled` was non-empty, so a cleared history printed nothing until an unrelat
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from clock import rebase
@@ -30,7 +30,7 @@ from brian.promote import (CLEARED_BY_LEDGER, CLEARED_BY_MEASUREMENT, IN_FORCE_H
 from test_in_force_provenance import _state
 from test_provenance_block import _legacy, _round, _stream, _version
 
-NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime.fromisoformat(rebase("2026-12-01T12:00:00+00:00"))
 
 
 def _copied(root: Path) -> None:

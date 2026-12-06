@@ -9,14 +9,15 @@ rather than from a second progress file that could disagree with it.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
+from clock import rebase
 from brian.campaign import Campaign, CampaignRow, _trend_line, format_campaign
 from brian.evolve import debt_history
 
 
-NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
+NOW = datetime.fromisoformat(rebase("2026-11-18T12:00:00+00:00"))
 
 
 def _stamp(moment: datetime) -> str:

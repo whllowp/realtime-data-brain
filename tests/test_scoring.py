@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from clock import rebase
 from brian.config import ENV_VARS, load_settings
 from brian.contracts import Digest, Lineage, Routing
 from brian.laya.client import LayaResult
@@ -29,7 +30,7 @@ from brian.scoring import (
     judge,
 )
 
-START = datetime(2026, 1, 1, tzinfo=timezone.utc)
+START = datetime.fromisoformat(rebase("2026-01-01T00:00:00+00:00"))
 
 
 def _digest(comparison=None, *, metrics=None) -> Digest:

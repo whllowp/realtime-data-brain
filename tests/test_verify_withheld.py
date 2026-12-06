@@ -11,15 +11,16 @@ The tests below cover the two halves that decide the answer — when a refusal i
 re-measurement is allowed to conclude — because both were wrong in the round where they were invented: a
 measurement without per-recording numbers must say `unknown` rather than announce that an objection died.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 import pytest
 
+from clock import rebase
 from brian.campaign import campaign, format_campaign
 from brian.evolve import (Measurement, Withheld, EvolveRules, REFUSAL_EXPIRY_DAYS, withheld_check,
                           withheld_due, withheld_evidence_age, withheld_records)
 
-NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
+NOW = datetime.fromisoformat(rebase("2026-11-18T12:00:00+00:00"))
 LOSS = {
     "recording": "smd-machine-1-6",
     "before": 0.4909,

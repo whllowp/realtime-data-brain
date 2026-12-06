@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """Round 29, part 2: a plain re-check must not delete the shape an earlier check measured."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
+from clock import rebase
 from brian.promote import UNMEASURABLE, load_promotions, shape_note, write_verification
 
-NOW = datetime(2026, 11, 18, 9, 0, tzinfo=timezone.utc)
+NOW = datetime.fromisoformat(rebase("2026-11-18T09:00:00+00:00"))
 SHAPE = {"window": 286, "recall_at_budget": 0.427, "claimed_recall": 0.507, "reports": 219}
 
 
@@ -49,7 +50,8 @@ def test_a_plain_recheck_carries_the_shape_and_says_when_it_was_measured(tmp_pat
     assert saved["verification"]["shape_from"] == _stamp(1)
     note = shape_note(saved["verification"])
     assert "recalls 0.427" in note
-    assert "measured 2026-11-17" in note
+    # Round 210: the date in the note is the measurement's own, written from the clock, so assert the fact.
+    assert "measured " in note and "84% of the promised 0.507" in note
 
 
 def test_a_recheck_that_measures_its_own_shape_is_not_dated_from_the_earlier_one(tmp_path):

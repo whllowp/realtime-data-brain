@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from clock import rebase
 from brian.contracts import Event
 from brian.demo import LabeledWindow
 from brian.streams import (
@@ -26,7 +27,7 @@ from brian.streams import (
     summarise,
 )
 
-START = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+START = datetime.fromisoformat(rebase("2026-01-01T00:00:00+00:00"))
 
 
 def _window(minute: int, anomaly: bool, *, scored: bool = True, service: str = "adservice") -> LabeledWindow:

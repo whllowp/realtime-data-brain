@@ -18,6 +18,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from clock import rebase
 from brian import cli
 from brian.campaign import campaign
 from brian.evolve import audit, format_audit, repair_legacy
@@ -26,7 +27,7 @@ from brian.promote import (IN_FORCE_FORMAT, IN_FORCE_STORE, LINK_BACKFILLED, LIN
 from test_in_force_provenance import _state
 from test_provenance_block import _legacy, _round, _stream, _version
 
-NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime.fromisoformat(rebase("2026-12-01T12:00:00+00:00"))
 
 
 def _copied(root: Path) -> None:

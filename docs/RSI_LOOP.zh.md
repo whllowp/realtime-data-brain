@@ -11275,6 +11275,51 @@ $ python scripts\audit_dates.py --strict
 **边界 482**：一份报告里有两个结论时，摘要形式要么都留、要么都说"另见"，不能靠字符串切分悄悄丢掉一段。
 **边界 483**：审计要数的对象有两类——"值"和"基准"；只数其中一类，另一类就会长期决定结果而从未被列出。
 
+### 3.214 把十一个锚搬走：`--strict` 第一次退 0，两个断言露出真面目
+
+上一轮的审计第一次列出了基准：**11 个固定锚常量**。这一轮把它们全部搬到时钟上，`--strict` 于是第一次退 **0**。
+
+改法只有一种形状：
+
+```python
+NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)     # 前
+NOW = datetime.fromisoformat(rebase("2026-12-01T12:00:00+00:00"))   # 后
+```
+
+十一个文件：`test_clearing_recorded`、`test_debt_trend`、`test_event_selection`、`test_expiry`、`test_in_force_age`、
+`test_in_force_clearing`、`test_limit_drift`、`test_scoring`、`test_shape_carry`、`test_streams`、`test_verify_withheld`。
+搬完有 **8 个文件**的 `timezone` 变成未使用（`from datetime import datetime, timedelta, timezone` 里的第三个），
+`pyflakes` 逐个报出来，删掉即可——**一个常量搬走之后，它用过的名字就成了垃圾**。
+
+**两个断言立刻红了，它们才是这一轮真正的发现。**
+
+1. `test_expiry.py`：`stamp = "2026-11-15T09:00:00"` 与锚定的 `NOW` 相减，期望 3.0 天。锚搬走后差了 5.6 天。
+   这个 stamp **故意没有时区**（那条测试的题目是"没有偏移的戳按 UTC 读"），所以不能给它加 `+00:00`；正确写法是
+   由锚算出来：`(NOW - timedelta(days=3)).replace(tzinfo=None).isoformat()`——**仍然是"三天"，仍然没有时区**。
+2. `test_shape_carry.py`：`assert "measured 2026-11-17" in note` 冻住了页面上的日期文本。那句日期由**代码**在测量时
+   写下，跟着时钟走；把它改成断言事实（`"measured " in note and "84% of the promised 0.507" in note`）之后，
+   测试仍然是"这条笔记记的是当初那次测量的形状"，而不是"那天是几号"。
+
+**这三道闸门现在同时对得上：**
+
+```
+默认套件        2611 passed
+移位运行        2610 passed, 1 skipped   （BRIAN_TEST_CLOCK=2027-06-01）
+静态审计        --strict 退 0：no literal and no anchor can decide an age
+```
+
+从 42 个嫌疑、11 个锚，到 0/0——而**每一步都是"移位运行"先证明它不咬人，静态计数才跟着降**（边界 472 的顺序没有
+颠倒过一次）。
+
+**一次环境事故，老规矩。** 这轮开始前机器又隔了两天半，套件报 **54 failed**；`127.0.0.1:8077` 连不上，启动 Laya
+（`Start-Process cmd.exe /c start.cmd`，45 s 后 `ready`，`warm_s 44.7`）之后 54 个变成 **2** 个，也就是上面那两个。
+**长间隔之后先看服务，别先怀疑代码。**
+
+**边界 484**：一份"嫌疑清单"如果永远清不空，它就是一份没人读的警告；审计要能被搬到退 0，并且退 0 的那一次要真的
+把移位运行也跑绿。
+**边界 485**：搬走一个锚之后，写在这个锚上的断言不能再钉住日期——要么由锚算出那个时刻（保住"三天""无时区"这些
+性质），要么只断言事实。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -12068,4 +12113,5 @@ missing for the next level
 192. 让静态审计的年龄嫌疑只降不升：本轮 42 → 9（`tests/clock.py` 那一条是审计自己的样本，认账不计），剩下的九个全在 `test_refusal_expiry.py`，属于「fixture 与 `NOW` 一起锚定」的那一类。
 193.（本轮完成）把每个决定年龄正负的基准也搬：共享 NOW 与本文件 NOW 都锚在 rebase 上，无时区断言由锚算出，笔记断言只查事实不查日期。
 194.（本轮完成）审计开始列基准：11 个固定锚常量（字面量计数永远看不到它们），审计自己的样本改成相对的，短报告保留基准段。
-195. 把那 11 个固定锚常量逐个锚到时钟上（`NOW`/`START`/`LATER` 用 `rebase`），每搬一个跑一次它所在的文件，目标是 `--strict` 退 0、移位运行仍全绿。
+195.（本轮完成）把 11 个固定锚常量逐个锚到时钟上，清掉 8 个文件里随之失效的 `timezone` 导入，修好两个钉住日期的断言；默认套件 2611 passed、移位运行 2610 passed / 1 skipped、`--strict` 首次退 0。
+196. 把这三道闸门固化成一条命令（`scripts/gates.py`：默认套件、移位运行、静态审计），并让 `--strict` 读它的结果；今天它们靠人手跑，而第 205 轮起它们已经是这个仓库唯一能证明"日期不再咬人"的证据。

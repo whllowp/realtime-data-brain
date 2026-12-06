@@ -9,12 +9,13 @@ These tests pin the rule so it cannot silently revert to "last N".
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
+from clock import rebase
 from brian.contracts import Event
 from brian.llm.prompts import select_events
 
-BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+BASE = datetime.fromisoformat(rebase("2026-01-01T00:00:00+00:00"))
 
 
 def _event(offset: int, kind: str, **payload) -> Event:

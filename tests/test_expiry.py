@@ -7,8 +7,9 @@ expiry it stays the record but stops being the evidence, the version becomes due
 counts it as expired.
 """
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
+from clock import rebase
 from brian.campaign import Campaign, CampaignRow, campaign, format_campaign
 from brian.promote import (
     CLAIM_EXPIRY_DAYS,
@@ -19,7 +20,7 @@ from brian.promote import (
     verification_age_days,
 )
 
-NOW = datetime(2026, 11, 18, 9, 0, tzinfo=timezone.utc)
+NOW = datetime.fromisoformat(rebase("2026-11-18T09:00:00+00:00"))
 
 
 def _stamp(days_ago: float) -> str:
@@ -66,7 +67,8 @@ def test_the_age_of_a_verdict_is_measured_in_days(tmp_path):
 
 def test_a_stamp_without_an_offset_is_read_as_utc_not_as_now():
     # Guessing a date is how a stale check starts looking fresh.
-    stamp = "2026-11-15T09:00:00"
+    # Round 210: the stamp is built from the anchored NOW (no zone), so "three days" stays three days.
+    stamp = (NOW - timedelta(days=3)).replace(tzinfo=None).isoformat()
     assert abs(verification_age_days({"checked_at": stamp}, NOW) - 3.0) < 1e-6
 
 

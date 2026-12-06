@@ -9,14 +9,15 @@ that difference visible.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
+from clock import rebase
 from brian import cli
 from brian.evolve import EvolveRules, RoundResult, format_limit_drift, limit_drift
 from brian.promote import Measurement
 
-NOW = datetime(2026, 11, 18, 6, 0, tzinfo=timezone.utc)
+NOW = datetime.fromisoformat(rebase("2026-11-18T06:00:00+00:00"))
 SHAPE = {"streams": 1, "windows": 3, "scored": 2, "anomalous": 1, "events": 0, "names": ["host-1"],
          "cadence_s": 300.0, "span_s": 600.0}
 

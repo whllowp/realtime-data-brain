@@ -16,9 +16,10 @@ boundary 185: a remedy must be reachable by the command the diagnosis names.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
+from clock import rebase
 from brian import cli
 from brian.campaign import campaign, format_campaign
 from brian.evolve import Measurement, audit, format_audit, repair_legacy
@@ -27,7 +28,7 @@ from brian.promote import (CLEARED_BY_LEDGER, CLEARED_BY_MEASUREMENT, cleared_su
 from test_in_force_provenance import _state
 from test_provenance_block import _legacy, _mismatch, _round, _stream, _version
 
-NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime.fromisoformat(rebase("2026-12-01T12:00:00+00:00"))
 
 
 def _copied(root: Path) -> None:
