@@ -11320,6 +11320,43 @@ NOW = datetime.fromisoformat(rebase("2026-12-01T12:00:00+00:00"))   # 后
 **边界 485**：搬走一个锚之后，写在这个锚上的断言不能再钉住日期——要么由锚算出那个时刻（保住"三天""无时区"这些
 性质），要么只断言事实。
 
+### 3.215 三道闸门合成一条命令：`scripts/gates.py`
+
+第 205–210 轮把证据一件一件建起来，每一件都是**人手跑的命令**：时钟缝（`tests/clock.py`）、静态审计
+（`scripts/audit_dates.py`），42 个字面量和 11 个锚搬上 `rebase`。它们必须**同时**成立，"日期不再咬人"才算事实——
+而"同时"靠的是我记得按顺序敲四次。
+
+于是有了 `scripts/gates.py`：
+
+```
+$ python scripts\gates.py
+gate              verdict   seconds  what
+tests             passed      137.6  the suite on the ordinary clock
+tests shifted     passed       91.8  the suite with BRIAN_TEST_CLOCK=2027-06-01T00:00:00+00:00
+dates             passed        0.2  no literal and no anchor can decide an age
+lint              passed        2.6  no unused name and no undefined one
+
+every gate passed: 4 of them
+```
+
+四个名字、四条命令、一个退出码：**0 = 全过，2 = 有闸门没过**。用 2 不用 1，是因为这里没有"欠账"可以付——过不去的
+闸门只有一个修法，就是改树（第 401 轮的约定：构建缺陷退 2，欠账退 1）。
+
+**环境是每个闸门自己的。** 移位那道**设置** `BRIAN_TEST_CLOCK`，其余三道**删掉**它：一个在移位环境里启动的 shell
+不会让"默认套件"那道闸门偷偷也在移位时钟下跑一遍（那会让两条闸门测同一件事，而报告说它们各测一件）。
+`PYTHONPATH=src` 由闸门补上（`pythonpath = ["src"]` 只在 pytest 里生效，审计脚本没有）。
+
+**没跑的闸门要印出来。** `--only dates --only lint` 只跑两道，另外两道印成 `skipped · not run by --only`，结尾是
+"every gate that ran passed (2), 2 skipped"——**一份静默丢掉一族的报告读起来就是"全过了"**（边界 487）。
+
+**每一行都说出它能证明什么。** `what` 那一列不是装饰：`tests shifted` 的 `what` 里带着那个具体时刻，因为它证明的
+正是"在这个时刻也一样"；`dates` 的 `what` 是"没有字面量、也没有锚能决定一个年龄"。一条闸门的名字如果要说清它证
+什么，就得把参数写进去（第 374 轮：一个没有对象的断言不可复核）。
+
+**边界 486**：要同时成立的几件事，必须由一条命令一次问完；靠人手按顺序敲的闸门，只在有人记得的那天存在。
+**边界 487**：`--only` 跳过的闸门必须印成 `skipped` 并计数，退出码只能由"跑了的"决定——"没跑"和"过了"是两件事，
+一份报告把两者写成一个样子，读的人就分不出来。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -12114,4 +12151,11 @@ missing for the next level
 193.（本轮完成）把每个决定年龄正负的基准也搬：共享 NOW 与本文件 NOW 都锚在 rebase 上，无时区断言由锚算出，笔记断言只查事实不查日期。
 194.（本轮完成）审计开始列基准：11 个固定锚常量（字面量计数永远看不到它们），审计自己的样本改成相对的，短报告保留基准段。
 195.（本轮完成）把 11 个固定锚常量逐个锚到时钟上，清掉 8 个文件里随之失效的 `timezone` 导入，修好两个钉住日期的断言；默认套件 2611 passed、移位运行 2610 passed / 1 skipped、`--strict` 首次退 0。
-196. 把这三道闸门固化成一条命令（`scripts/gates.py`：默认套件、移位运行、静态审计），并让 `--strict` 读它的结果；今天它们靠人手跑，而第 205 轮起它们已经是这个仓库唯一能证明"日期不再咬人"的证据。
+196. ~~让日期审计看见锚点，并让 `--strict` 对固定锚点也退出 1（本轮 42 → 1）。~~ 已完成：11 个固定锚点
+    已搬上 `rebase`，`scripts/audit_dates.py --strict` 退出 0。剩下的唯一一条是审计自己的样本
+    （`tests/test_clock.py` 里那段 `write_text` 的载荷），由第 479 号边界说明为什么它必须留着。
+
+197. 把 `scripts/gates.py` 接进循环自己的闸门：`brian evolve --audit` / `--campaign` 的 `payload["gate"]` 里加
+    `"developer_gates": {"ok": …, "failed": [...]}`，只在 `--strict` 时去跑（第 456 轮的性能约定：不画结论的报告
+    不付这笔钱），这样"我这一轮的改动能进树"和"这棵树本身是干净的"是同一个数字。今天它们由两条命令各说各的，
+    而一条报告说"0 项收费"、另一条命令说"52 个测试红了"并不矛盾——这正是没人会去看的那一类矛盾。
