@@ -11357,6 +11357,55 @@ every gate passed: 4 of them
 **边界 487**：`--only` 跳过的闸门必须印成 `skipped` 并计数，退出码只能由"跑了的"决定——"没跑"和"过了"是两件事，
 一份报告把两者写成一个样子，读的人就分不出来。
 
+### 3.216 循环自己的裁决里加上"这棵树本身干净吗"：`--with-developer-gates`
+
+第 212 轮把四道闸门并成一条命令，但那还是**人跑的命令**。循环的 `--audit --strict` 每天都在回答"账本里有没有
+该付的账"，而同一棵树里 `lint` 红了、`tests/` 里有一个固定日期——两件事可以同时成立，没有任何东西注意到。
+一条报告说"0 项收费"、另一条命令说"日期审计退出 1"，这恰恰是没人会去对照的那一类矛盾。
+
+这一轮把其中**两道**闸门接进裁决：
+
+```
+$ python -m brian.cli evolve --audit --strict --with-developer-gates
+developer gates   the tree's own gates passed: dates, lint in 2.9 s
+                  not asked here (they cost minutes, boundary 456): tests, tests shifted
+```
+
+红了的时候：
+
+```
+developer gates   the tree's own gates did not pass: lint
+                  run `python scripts/gates.py` for the table: this is a build defect, not a debt
+```
+
+退出码是 **2**，并且作为一条 `_charge("developer gates", n, 2)` 进那张清单——第 404 轮定下的规则：退出码必须能从
+payload 里的 `charges` 算出来，而不是另有一套布尔值。payload 里现在有两种状态：`gate["developer_gates"]` 是
+`null`（没要），或者是 `{"ok", "failed", "ran", "not_asked", "seconds"}`。
+
+**为什么只接两道。** 四道闸门合起来 230 秒（两个套件 137.6 + 91.8），而 `--strict` 在测试里被调用几十次。第 456 轮
+的规则说的是：不在每条路径上都付的那笔钱，就别付。`dates`（0.2 秒）和 `lint`（2.6 秒）是判断题，两个套件是
+**一次施工**——它们留在 `scripts/gates.py` 里给人或 CI 跑，而裁决**说出**它没问哪两道（边界 487：没跑的要印出来）。
+
+**不让它白跑。** `--with-developer-gates` 不带 `--strict` 时直接退 2：
+
+```
+--with-developer-gates charges a --strict verdict; without --strict nothing reads it
+```
+
+这里不采用第 171 轮的"承认它"（那条规则是给**不花钱**的页面旗标的）：这道旗标要花 3 秒，而它唯一的用途就是
+影响退出码——在没有退出码的地方接受它，等于让调用者以为自己的树被检查过了。
+
+**两个自己的错误，都被立刻抓住。**
+一是插入位置：`("payload page", page_problems, 2),` 这一行在 `for rule, count, code in (...)` 的**元组里**，锚点
+也匹配在那里，于是六行 `if` 语句被塞进了元组中间——`pyflakes` 当场报 `invalid syntax`。教训：锚点要带上下文，
+"某一行的下一行"不等于"某张表的下一行"。
+二是 `os`：新函数用了 `os.environ`，模块里却没有 `import os`（`pyflakes` 报 `undefined name 'os'`）。这一条恰好
+说明第 212 轮把 `lint` 放进闸门是对的——如果它只在 `--strict` 里跑，这个错要到第一次走那条分支才出现。
+
+**边界 488**：一份裁决只能为"成本放得进这条路径"的检查付钱；放不进的必须被点名成"没问"，不能悄悄缺席。
+**边界 489**：要花钱的旗标落在没有人读它的路径上时必须拒绝；"承认它"是给不花钱的旗标用的（第 411 轮），
+两者混用会让调用者以为检查发生了。
+
 ## 4. 分级：从 L2 到 L4 的三步是什么
 
 ```
@@ -12155,7 +12204,12 @@ missing for the next level
     已搬上 `rebase`，`scripts/audit_dates.py --strict` 退出 0。剩下的唯一一条是审计自己的样本
     （`tests/test_clock.py` 里那段 `write_text` 的载荷），由第 479 号边界说明为什么它必须留着。
 
-197. 把 `scripts/gates.py` 接进循环自己的闸门：`brian evolve --audit` / `--campaign` 的 `payload["gate"]` 里加
-    `"developer_gates": {"ok": …, "failed": [...]}`，只在 `--strict` 时去跑（第 456 轮的性能约定：不画结论的报告
-    不付这笔钱），这样"我这一轮的改动能进树"和"这棵树本身是干净的"是同一个数字。今天它们由两条命令各说各的，
-    而一条报告说"0 项收费"、另一条命令说"52 个测试红了"并不矛盾——这正是没人会去看的那一类矛盾。
+197. ~~把 `scripts/gates.py` 接进循环自己的闸门。~~ 已完成（两道：`dates`、`lint`，3 秒）：`--audit` /
+    `--campaign` 带 `--strict --with-developer-gates` 时，`payload["gate"]["developer_gates"]` 是
+    `{"ok", "failed", "ran", "not_asked", "seconds"}`，红了算构建缺陷（退 2，进 `charges`），
+    两个套件被点名为 `not_asked`。第 488/489 号边界。
+
+198. 让 `--campaign` 的页面也印 `developer gates` 这一行：今天只有 `--audit`/`--campaign` 带 `--json-out` 时它才
+    出现在 payload 里，而终端读报告的人看不到——第 408 轮说过的"只存在于机器可读输出里的发现，终端读者看不见"。
+    做法：`_strict_exit` 已经把这一行 `say()` 出来了，缺的是**不带 `--strict` 的报告页**也印一行"这棵树自己
+    的闸门：未问（需要 --with-developer-gates --strict）"，和 `claims`/`ceiling debt` 一样是页面上的事实。

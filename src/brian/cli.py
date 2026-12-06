@@ -24,9 +24,12 @@ import ast
 import inspect
 import io
 import json
+import os
 import re
+import subprocess
 import sys
 import textwrap
+import time
 import tokenize
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
@@ -2278,6 +2281,50 @@ def _refusal_phrase(history: Mapping[Any, Mapping[str, Any]], version: int,
     return "refused in %s, %d time(s), last at %s" % (walked, int(seen.get("count") or 0), at)
 
 
+DEVELOPER_GATES: Tuple[str, ...] = ("dates", "lint")
+
+
+def developer_gates(root: Path) -> Dict[str, Any]:
+    """The two gates from `scripts/gates.py` whose cost fits a verdict (round 213).
+
+    Round 212 put the four gates in one command; this asks two of them from inside the loop's own gate, because a
+    ledger that reports "0 item(s) charged" while the tree it lives in has a fixed date is the kind of contradiction
+    nobody looks for. The two suites are deliberately *not* here: they cost about four minutes together, and round 456
+    settled what that means -- a check paid on every `--strict` run is a check people stop running. The table pays
+    what fits, and says which gates it did not ask (boundary 488).
+
+    The payload the command writes is kept under `var/evolve/` rather than thrown away: a verdict that says "lint
+    failed" must leave behind the lines that said so.
+    """
+    target = root / EVOLVE_DIR / "developer_gates.json"
+    command = [sys.executable, str(root / "scripts" / "gates.py"), "--root", str(root), "--json-out", str(target)]
+    for name in DEVELOPER_GATES:
+        command.extend(["--only", name])
+    started = time.time()
+    try:
+        done = subprocess.run(  # noqa: S603 - the command is this module's own table of two gates
+            command, cwd=str(root), capture_output=True, text=True,
+            env=dict(os.environ, PYTHONPATH="src"),
+        )
+    except OSError as error:
+        return {"ok": False, "failed": list(DEVELOPER_GATES), "ran": [], "why": str(error), "seconds": 0.0}
+    rows: List[Mapping[str, Any]] = []
+    try:
+        rows = list(json.loads(target.read_text(encoding="utf-8")).get("gates") or [])
+    except (OSError, ValueError):
+        rows = []
+    failed = [str(row.get("gate")) for row in rows if not row.get("passed")]
+    ran = [str(row.get("gate")) for row in rows]
+    return {
+        "ok": bool(rows) and done.returncode == 0 and not failed,
+        "failed": failed,
+        "ran": ran,
+        "why": "" if rows else "the gates command wrote no verdict (exit %d)" % done.returncode,
+        "seconds": round(time.time() - started, 1),
+        "not_asked": [name for name in ("tests", "tests shifted") if name not in ran],
+    }
+
+
 def _strict_exit(strict: bool, moved: int, unreconstructable: int, inconsistent: int = 0,
                  due: int = 0, oldest_days: Optional[float] = None,
                  horizon: float = REFUSAL_EXPIRY_DAYS, unrecorded: int = 0,
@@ -2300,6 +2347,7 @@ def _strict_exit(strict: bool, moved: int, unreconstructable: int, inconsistent:
                  ceiling_missing: int = 0, ceiling_rounds: int = 0, ceiling_payable: int = 0,
                  max_ceiling_debt: Optional[float] = None,
                  page_problems: int = 0,
+                 developer: Optional[Mapping[str, Any]] = None,
                  broken_links: int = 0, in_force: int = 0,
                  in_force_stale: int = 0, in_force_untested: int = 0,
                  unexplained_stale: int = 0,
@@ -2656,6 +2704,24 @@ def _strict_exit(strict: bool, moved: int, unreconstructable: int, inconsistent:
             ("unanswered withdrawal on one file", per_file_unanswered, 1)):
         if count:
             _charge(rule, count, code)
+    # Round 213 (item 197): the tree the loop lives in is part of the verdict. A red `lint` or a fixed date in
+    # `tests/` is a build defect -- there is nothing to pay, only something to fix (boundary 401) -- so it exits 2 and
+    # names the gates it asked. The two suites are named as not asked, never silently absent (boundary 487).
+    if developer is not None:
+        if developer.get("ok"):
+            say("developer gates   the tree's own gates passed: %s in %.1f s"
+                % (", ".join(developer.get("ran") or []) or "(none)",
+                   float(developer.get("seconds") or 0.0)))
+        else:
+            failed = [str(name) for name in (developer.get("failed") or [])] or ["(none reported)"]
+            say("developer gates   the tree's own gates did not pass: %s" % ", ".join(failed))
+            if developer.get("why"):
+                say("                  %s" % developer["why"])
+            say("                  run `python scripts/gates.py` for the table: this is a build defect, not a debt")
+            _charge("developer gates", len(failed), 2)
+        not_asked = [str(name) for name in (developer.get("not_asked") or [])]
+        if not_asked:
+            say("                  not asked here (they cost minutes, boundary 456): %s" % ", ".join(not_asked))
     return _done()
 
 def report_footer(checked: bool, *, asked: bool = False,
@@ -3884,6 +3950,9 @@ def cmd_evolve(args: argparse.Namespace, settings: Settings) -> int:
                "compare; pass one of them, or drop the flag")
         return 2
 
+    if getattr(args, "with_developer_gates", False) and not getattr(args, "strict", False):
+        _print("--with-developer-gates charges a --strict verdict; without --strict nothing reads it")
+        return 2
     if getattr(args, "max_ceiling_debt", None) is not None and not getattr(args, "strict", False):
         # Round 72: `--max-ceiling-debt` is read by the gate, not by the page, so without --strict it would be
         # inert and the reader would believe a check ran (round 40's lesson, in a third place).
@@ -3994,9 +4063,13 @@ def cmd_evolve(args: argparse.Namespace, settings: Settings) -> int:
     # Round 196: `asked` says whether a verdict was wanted; `page_checked` says whether the page was read to find
     # one. An empty list from a page nobody read is indistinguishable from a clean page (boundary 410), so the two
     # facts travel together.
+    developer = (developer_gates(Path("."))
+                 if getattr(args, "with_developer_gates", False) and getattr(args, "strict", False)
+                 else None)
     gate_report = {"asked": bool(getattr(args, "strict", False)),
                    "page_checked": bool(getattr(args, "strict", False)),
-                   "page_problems": [str(item) for item in writer_problems]}
+                   "page_problems": [str(item) for item in writer_problems],
+                   "developer_gates": developer}
 
     # Round 153: the repairs round 152 made are visible in each record's stream_path_history, and a claim the
     # geometry never confirmed is a fact a reader of the page needs -- the row rests on a person's assertion
@@ -5314,7 +5387,7 @@ def cmd_evolve(args: argparse.Namespace, settings: Settings) -> int:
                             per_file_unanswered=_per_file_charged,
                             max_unanswered_per_file=_withdrawn_per_file,
                             unanswered_file=str(_worst_withdrawn.get("origin") or ""),
-                            into=gate_report)
+                            into=gate_report, developer=developer)
         gate_report["exit"] = gate_code
         if args.json_out and not _write_payload(args.json_out, payload, recorded=False,
                                                keys=PAYLOAD_KEYS["--campaign"]):
@@ -5480,7 +5553,7 @@ def cmd_evolve(args: argparse.Namespace, settings: Settings) -> int:
                             per_file_unanswered=_per_file_charged,
                             max_unanswered_per_file=_withdrawn_per_file,
                             unanswered_file=str(_worst_withdrawn.get("origin") or ""),
-                            into=gate_report)
+                            into=gate_report, developer=developer)
         gate_report["exit"] = gate_code
         if args.json_out and not _write_payload(args.json_out, payload, recorded=False,
                                                keys=PAYLOAD_KEYS["--audit"]):
@@ -8197,6 +8270,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="re-measure every due refusal of each domain in one command; repeatable. "
                              "The stream is the one the refusal was raised on, so this mode checks no "
                              "promotion (round 45)")
+    evolve.add_argument("--with-developer-gates", dest="with_developer_gates", action="store_true",
+                        help="with --strict: run the tree's own gates (dates, lint) and charge a failure")
     evolve.add_argument("--strict", action="store_true",
                         help="with --audit or --campaign: exit 1 when a recorded verdict would be decided "
                              "differently today, 2 when part of the ledger cannot be replayed at all")
